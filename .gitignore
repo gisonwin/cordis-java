@@ -1,0 +1,6 @@
+target/
+.screenshots/
+*.class
+.idea/
+*.iml
+.DS_Store
