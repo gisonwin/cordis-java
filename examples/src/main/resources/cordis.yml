@@ -1,0 +1,18 @@
+plugins:
+  deviceStore:
+    className: com.example.telemetry.DeviceStorePlugin
+    provides: [deviceStore]
+    options:
+      prefix: dev
+      seedCount: 2
+  telemetry:
+    className: com.example.telemetry.TelemetryPlugin
+    inject: [deviceStore]
+    provides: [telemetryService]
+    options:
+      label: telemetry
+      threshold: 50
+  gateway:
+    className: com.example.telemetry.GatewayPlugin
+    inject: [telemetryService, deviceStore]
+    provides: [example.telemetry.v1.DeviceGateway]

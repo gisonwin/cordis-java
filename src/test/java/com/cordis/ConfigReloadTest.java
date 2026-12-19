@@ -479,8 +479,8 @@ class ConfigReloadTest {
         }
     }
 
-    /** CordisConfigLoader.load 在 resolve 阶段遇到 Error（非 RuntimeException）时，
-     *  已激活的插件必须被 rollback + close，不能残留为僵尸 */
+    /** CordisConfigLoader.load 在 resolve 阶段遇到 Error 时，
+     *  已激活插件应被 rollback 并关闭，不残留子 Context 或服务 */
     @Test
     void loadRollsBackActivatedPluginsOnError() {
         Context root = new Context();
@@ -496,9 +496,7 @@ class ConfigReloadTest {
                 () -> { CordisConfigLoader.load(root, yml); });
         assertEquals("boom", thrown.getMessage());
 
-        // 已激活的 OkPlugin 必须被 rollback：
-        // - 它的子 Context 应被 dispose → root 不再有 children
-        // - 它提供的 "ok.service" 服务不应再可解析
+        // 已激活的 OkPlugin 应被 rollback：子 Context 被释放，服务不可解析
         assertTrue(root.children().isEmpty(),
                 "Error 穿透时 rollback 必须执行，已激活插件的子 Context 被 dispose");
         assertThrows(ServiceNotFoundException.class,

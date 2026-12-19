@@ -1,8 +1,8 @@
 # cordis-java
 
-Cordis 设计哲学的 Java 实现：一个只负责生命周期管理、依赖解析与上下文传播的轻量插件内核。
+Cordis 的 Java 实现：负责生命周期管理、依赖解析与上下文传播的轻量插件内核。
 
-## 设计原则
+## 核心原语
 
 | 原语 | 类 | 职责 |
 |---|---|---|
@@ -42,7 +42,7 @@ new PluginResolver(root)
     .resolve();
 ```
 
-## 核心 API
+## API 概览
 
 ### Context
 
@@ -57,6 +57,7 @@ new PluginResolver(root)
 | `onTyped(event, type, handler)` / `emitTyped(event, payload)` | 按消息类型过滤事件 |
 | `emit(event, payload)` | 发射事件，沿父链冒泡 |
 | `plugin(plugin)` / `unload(name)` | 加载或卸载插件 |
+| `children()` | 当前存活的子作用域快照；`dispose()` 后为空 |
 | `dispose()` / `close()` | 级联回收子树 |
 
 ### EffectStack
@@ -99,5 +100,13 @@ plugins:
 JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn test
 JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn clean package
 ```
+
+## 外部扩展与示例
+
+- 外部扩展指南见 [docs/EXTENDING.md](docs/EXTENDING.md)；
+- 独立示例工程见 [examples/README.md](examples/README.md)，包含设备存储、遥测、网关与配置组合的参考实现；
+- 最小插件模板与测试模板见 [examples/plugin-template/README.md](examples/plugin-template/README.md)；
+- 可用性试用任务与记录表见 [docs/USABILITY_TRIAL.md](docs/USABILITY_TRIAL.md)，验证报告见 [docs/USABILITY_REPORT.md](docs/USABILITY_REPORT.md)；
+- 一键验证内核、示例与模板：`./scripts/verify-examples.sh`。
 
 更多模块划分、并发模型和边界说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

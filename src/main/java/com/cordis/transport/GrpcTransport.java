@@ -143,7 +143,7 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
             Method m = findBlockingMethod(stub.getClass(), grpcMethod, args);
             return (R) m.invoke(stub, args);
         } catch (InvocationTargetException e) {
-            // 与 LocalTransport 对齐：stub 抛出的业务异常原样透传，调用方切 transport 不感知
+            // 与 LocalTransport 一致：stub 抛出的业务异常原样透传
             throw propagate(e, "Grpc invoke failed: " + fqn + "." + grpcMethod);
         } catch (ReflectiveOperationException | IllegalArgumentException e) {
             throw new CordisException("Grpc invoke failed: " + fqn + "." + grpcMethod, e);

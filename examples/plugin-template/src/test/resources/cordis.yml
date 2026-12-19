@@ -1,0 +1,6 @@
+plugins:
+  echo:
+    className: com.example.plugin.EchoPlugin
+    provides: [echo]
+    options:
+      prefix: hi

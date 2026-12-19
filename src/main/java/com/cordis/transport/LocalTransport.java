@@ -156,7 +156,7 @@ public final class LocalTransport implements Transport {
         return types;
     }
 
-    /** 容忍非 public 实现类：公开方法也需显式放开访问（模块系统下失败则维持原状） */
+    /** 兼容非 public 实现类：尝试放开公开方法访问，无法访问时抛出 CordisException */
     private static Method accessible(Method method) {
         if (!method.trySetAccessible()) {
             throw new CordisException("Cannot access service method: " + method);

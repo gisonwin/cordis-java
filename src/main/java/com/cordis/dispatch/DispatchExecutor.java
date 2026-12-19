@@ -22,9 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 生产级事件分发执行器：有界线程池 + 命名 daemon 线程 + 优雅关闭。
+ * 事件分发执行器：有界线程池、命名 daemon 线程与关闭流程。
  *
- * <p>线程可复用、并发度有上限、任务队列有界，生命周期由 Context 的 effect 统一回收。</p>
+ * <p>线程复用、并发度与任务队列均有上限，生命周期由 Context 的 effect 回收。</p>
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class DispatchExecutor implements AutoCloseable {
@@ -220,7 +220,7 @@ public final class DispatchExecutor implements AutoCloseable {
         }
     }
 
-    /** 优雅关闭：停止接收新任务，等待在途任务完成后回收线程 */
+    /** 关闭：停止接收新任务，等待在途任务完成后回收线程 */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {

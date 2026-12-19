@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class PluginCompositionTest {
 
-    // ===== 配置层测试用的 public 插件 =====
+    // 配置层测试用的 public 插件
     public static class DbPlugin implements Plugin, ConfigAware {
         static String configuredTtl;
 
