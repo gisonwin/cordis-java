@@ -17,18 +17,18 @@
 
 ## 运行
 
-先安装内核到本地仓库：
+在仓库根目录安装内核到本地 Maven 仓库：
 
 ```bash
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn -q install -DskipTests
+mvn -q install -DskipTests
 ```
 
 再构建并运行示例：
 
 ```bash
 cd examples
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn test
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn -q exec:java
+mvn test
+mvn -q exec:java
 ```
 
 预期输出：

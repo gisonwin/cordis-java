@@ -5,7 +5,6 @@ package cordis.demo.v1;
 option java_package = "com.cordis.demo.proto";
 option java_outer_classname = "DemoProto";
 
-// ============ 示例服务契约 ============
 // 插件对外暴露的接口用 protobuf 定义；内核以全限定服务名（FQN）作为服务键。
 
 // 设备查询服务
@@ -13,7 +12,7 @@ service DeviceService {
   rpc Query(QueryRequest) returns (QueryResponse);
   rpc Control(ControlRequest) returns (ControlResponse);
 
-  // ===== P3：流式 RPC（server / client / bidirectional）=====
+  // 流式 RPC（server / client / bidirectional）
   rpc StreamTelemetry(TelemetryRequest) returns (stream TelemetryFrame);
   rpc CollectTelemetry(stream TelemetryFrame) returns (TelemetrySummary);
   rpc ChatTelemetry(stream TelemetryFrame) returns (stream TelemetryFrame);
@@ -42,7 +41,7 @@ message DeviceEvent {
   string event_type = 2;
 }
 
-// ===== P3：流式消息契约 =====
+// 流式消息契约
 message TelemetryRequest {
   string device_name = 1;
   int32 frames = 2;

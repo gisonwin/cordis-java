@@ -7,7 +7,7 @@
 在仓库根目录安装内核到本地 Maven 仓库：
 
 ```bash
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn clean install
+mvn clean install
 ```
 
 在你的独立工程 `pom.xml` 中声明依赖：

@@ -4,8 +4,8 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
-* 可逆副作用：注册时给出 undo，撤销时幂等执行一次。
-* owner 用于按来源独立撤销；CAS 保证并发 dispose 下 undo 只执行一次。
+ * 可逆副作用：注册时给出 undo，撤销时幂等执行一次。
+ * owner 用于按来源独立撤销；CAS 保证并发 dispose 下 undo 只执行一次。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class Effect {

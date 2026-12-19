@@ -1,0 +1,47 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------------< com.example:cordis-trial-rate-limiter >----------------
+[INFO] Building cordis-trial-rate-limiter 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ cordis-trial-rate-limiter ---
+[INFO] Deleting <trial-workspace>/target
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ cordis-trial-rate-limiter ---
+[INFO] skip non existing resourceDirectory <trial-workspace>/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ cordis-trial-rate-limiter ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 2 source files with javac [debug release 21] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ cordis-trial-rate-limiter ---
+[INFO] skip non existing resourceDirectory <trial-workspace>/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ cordis-trial-rate-limiter ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 1 source file with javac [debug release 21] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.2.5:test (default-test) @ cordis-trial-rate-limiter ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.example.trial.RateLimiterPluginTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.282 s -- in com.example.trial.RateLimiterPluginTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  7.339 s
+[INFO] Finished at: 2026-12-19T19:59:05+08:00
+[INFO] ------------------------------------------------------------------------
+
+real	0m11.000s
+user	0m22.185s
+sys	0m0.989s

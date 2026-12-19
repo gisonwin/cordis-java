@@ -3,8 +3,8 @@ package com.cordis.util;
 import com.cordis.exception.CordisException;
 
 /**
-* 失败聚合工具：优先保留 Error 作为主异常，其余失败作为 suppressed，
-* 受检异常包装为 {@link CordisException}。
+ * 失败聚合工具：优先保留 Error 作为主异常，其余失败作为 suppressed，
+ * 受检异常包装为 {@link CordisException}。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class Failures {

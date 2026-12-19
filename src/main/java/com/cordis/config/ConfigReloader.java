@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
-* cordis.yml 配置热重载器。轮询配置内容指纹，变化时先在独立的新代 Context 中
-* 完成加载，再切换引用并回收旧代；失败时保留旧代并回调 onError。
+ * cordis.yml 配置热重载器。轮询配置内容指纹，变化时先在独立的新代 Context 中
+ * 完成加载，再切换引用并回收旧代；失败时保留旧代并回调 onError。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class ConfigReloader implements AutoCloseable {

@@ -10,8 +10,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
-* 事件总线：事件沿 Context 树向上传播，监听器按事件名与可选类型注册。
-* 注册与退订通过 ConcurrentHashMap.compute 原子化，遍历使用写时复制列表。
+ * 事件总线：事件沿 Context 树向上传播，监听器按事件名与可选类型注册。
+ * 注册与退订通过 ConcurrentHashMap.compute 原子化，遍历使用写时复制列表。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 final class EventBus {

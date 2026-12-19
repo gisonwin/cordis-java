@@ -28,11 +28,11 @@
 
 ## 2. 内部演练
 
-内核作者在 `/tmp/cordis-trial-rehearsal` 按 `docs/USABILITY_TRIAL.md` 完成过一次限流插件演练，`mvn test` 通过，耗时约 13 秒，仅使用公开 API。该记录只用于预检，不等同于外部试用。
+内核作者按 `docs/USABILITY_TRIAL.md` 在仓库外临时工程完成过一次限流插件演练，`mvn test` 通过，耗时约 13 秒，仅使用公开 API。该记录只用于预检，不等同于外部试用。
 
 ## 3. 外部通道实现（EXT-01，AI 模拟）
 
-外部通道 AI 于 2026-12-19 19:57–19:59 在 `/tmp/cordis-trial-external` 独立完成限流插件任务，使用 `com.cordis:cordis-java:0.3.0` 制品，未修改内核。原始测试日志 `/tmp/cordis-trial-external/mvn-test.log` 为 3 个测试全部通过（Maven 7.339s）；复核者离线复跑 `mvn -o clean test` 同样 3/3 通过（Maven 8.589s，wall time 约 13.1s），日志保存于 `/tmp/cordis-trial-external/verify-review.log`。
+外部通道 AI 于 2026-12-19 19:57–19:59 在仓库外独立临时工程完成限流插件任务，使用 `com.cordis:cordis-java:0.3.0` 制品，未修改内核。测试日志（路径已脱敏）归档于 `docs/evidence/usability/ext-01-mvn-test.log`，3 个测试全部通过（Maven 7.339s）；复核者离线复跑 `mvn -o clean test` 同样 3/3 通过（Maven 8.589s，wall time 约 13.1s），日志归档于 `docs/evidence/usability/ext-01-verify-review.log`。
 
 参与者的全部 import 仅包含 `Context`、`ServicePlugin`、`PluginResolver`、`CordisConfigLoader`、`CordisException` 及 JDK/JUnit 5 类型；未发现阻塞外部插件开发的 API 缺口。参与者自述未阅读内核源码、首次测试因断言笔误失败，这些过程信息无法从产物独立核验。
 

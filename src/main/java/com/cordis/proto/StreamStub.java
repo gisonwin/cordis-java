@@ -13,8 +13,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
-* 流式 stub 工厂：把带 {@link ServerStreaming}/{@link ClientStreaming}/{@link BidiStreaming}
-* 注解的接口方法路由到 {@link StreamingTransport} 的对应流模式。
+ * 流式 stub 工厂：把带 {@link ServerStreaming}/{@link ClientStreaming}/{@link BidiStreaming}
+ * 注解的接口方法路由到 {@link StreamingTransport} 的对应流模式。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class StreamStub {

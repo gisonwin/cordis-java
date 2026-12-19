@@ -12,8 +12,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
-* 动态代理 stub 工厂：把契约接口调用路由到 Transport，再按 FQN 解析当前实现。
-* 实现替换与 transport 切换对调用方透明。
+ * 动态代理 stub 工厂：把契约接口调用路由到 Transport，再按 FQN 解析当前实现。
+ * 实现替换与 transport 切换对调用方透明。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class StubFactory {

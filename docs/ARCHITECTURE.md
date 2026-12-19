@@ -4,7 +4,7 @@
 |---|---|
 | 版本 | 0.3.0 |
 | JDK | OpenJDK 21 |
-| 依赖 | protobuf-java 3.25.6、grpc-netty-shaded / grpc-protobuf / grpc-stub 1.68.0、snakeyaml 2.6、JUnit 5（test） |
+| 依赖 | protobuf-java 4.37.1、grpc-netty-shaded / grpc-protobuf / grpc-stub 1.86.0、snakeyaml 2.7、JUnit 5.14.5（test） |
 | 原则 | 轻量插件内核：只负责生命周期管理、依赖解析与上下文传播 |
 
 ## 1. 设计模型
@@ -191,8 +191,8 @@ onUnavailable → 级联撤销依赖插件 → dispose 子树 → LIFO 撤销 ef
 ## 7. 构建与测试
 
 ```bash
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn test
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn clean package
+mvn test
+mvn clean package
 ```
 
 测试共 139 个用例，按模块分布：

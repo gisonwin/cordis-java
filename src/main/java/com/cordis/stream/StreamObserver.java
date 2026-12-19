@@ -1,9 +1,9 @@
 package com.cordis.stream;
 
 /**
-* 流式观察者：transport 无关的响应式流契约，语义对齐 gRPC StreamObserver。
-*
-* @param <T> 元素类型
+ * 流式观察者：transport 无关的响应式流契约，语义对齐 gRPC StreamObserver。
+ *
+ * @param <T> 元素类型
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public interface StreamObserver<T> {

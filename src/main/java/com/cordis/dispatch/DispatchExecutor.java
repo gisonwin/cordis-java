@@ -47,7 +47,7 @@ public final class DispatchExecutor implements AutoCloseable {
                 try {
                     r.run();
                 } finally {
-                                workers.remove(Thread.currentThread());
+                    workers.remove(Thread.currentThread());
                 }
             }, config.threadNamePrefix() + threadSeq.getAndIncrement());
             t.setDaemon(config.daemon());

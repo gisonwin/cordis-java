@@ -94,11 +94,11 @@ plugins:
 
 ## 构建与测试
 
-需要 JDK 21 和 Maven 3.9+：
+需要 JDK 21 和 Maven 3.9+，也可使用 Maven Wrapper（`./mvnw`）：
 
 ```bash
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn test
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn clean package
+mvn test
+mvn clean package
 ```
 
 ## 外部扩展与示例
@@ -110,3 +110,7 @@ JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn clean package
 - 一键验证内核、示例与模板：`./scripts/verify-examples.sh`。
 
 更多模块划分、并发模型和边界说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 许可证
+
+Apache License 2.0，见 [LICENSE](LICENSE)。

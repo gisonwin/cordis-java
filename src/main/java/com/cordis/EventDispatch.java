@@ -10,8 +10,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
-* 事件分发模式：serial、parallel、waterfall、bail。
-* 单个 handler 失败不阻断其余 handler，分发结束后将失败按序号聚合为 {@link CordisException}。 @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
+ * 事件分发模式：serial、parallel、waterfall、bail。
+ * 单个 handler 失败不阻断其余 handler，分发结束后将失败按序号聚合为 {@link CordisException}。
+ * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 final class EventDispatch {
 

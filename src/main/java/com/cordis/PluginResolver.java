@@ -16,8 +16,8 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
-* PluginResolver：依赖图解析、pending 激活与响应式撤销。
-* 插件通过 inject 声明依赖、provides 声明能力；服务出现时自动激活，消失时级联撤销。
+ * PluginResolver：依赖图解析、pending 激活与响应式撤销。
+ * 插件通过 inject 声明依赖、provides 声明能力；服务出现时自动激活，消失时级联撤销。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class PluginResolver implements Context.ServiceListener, AutoCloseable {

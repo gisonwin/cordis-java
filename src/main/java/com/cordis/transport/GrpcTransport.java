@@ -19,8 +19,8 @@ import io.grpc.stub.ClientCallStreamObserver;
 import io.grpc.stub.ClientResponseObserver;
 
 /**
-* gRPC transport：支持 unary 与 streaming。调用方通过 StubFactory / StreamStub
-* 使用 FQN 与接口方法，transport 按方法名反射调用已注册的 gRPC stub。
+ * gRPC transport：支持 unary 与 streaming。调用方通过 StubFactory / StreamStub
+ * 使用 FQN 与接口方法，transport 按方法名反射调用已注册的 gRPC stub。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 public final class GrpcTransport implements StreamingTransport, AutoCloseable {

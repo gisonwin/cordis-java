@@ -5,9 +5,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -z "${JAVA_HOME:-}" && -d /opt/java/jdk ]]; then
   export JAVA_HOME=/opt/java/jdk
 fi
-MAVEN_BIN="${MAVEN_BIN:-/opt/maven/bin/mvn}"
-if [[ ! -x "$MAVEN_BIN" ]]; then
-  MAVEN_BIN="mvn"
+if [[ -z "${MAVEN_BIN:-}" ]]; then
+  if [[ -x "$ROOT/mvnw" ]]; then
+    MAVEN_BIN="$ROOT/mvnw"
+  elif [[ -x /opt/maven/bin/mvn ]]; then
+    MAVEN_BIN=/opt/maven/bin/mvn
+  else
+    MAVEN_BIN="mvn"
+  fi
 fi
 
 run_mvn() {

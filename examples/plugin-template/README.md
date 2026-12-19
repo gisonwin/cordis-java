@@ -4,10 +4,10 @@
 
 ```bash
 # 先在仓库根目录安装内核到本地仓库
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn install -DskipTests
+mvn install -DskipTests
 # 再在模板目录构建测试
 cd examples/plugin-template
-JAVA_HOME=/opt/java/jdk /opt/maven/bin/mvn test
+mvn test
 ```
 
 ## 文件说明
