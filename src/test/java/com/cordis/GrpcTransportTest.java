@@ -42,65 +42,89 @@ class GrpcTransportTest {
 
     @Test
     void grpcTransportInvokesRemoteService() throws Exception {
-        // 启动服务端（端口 0 = 系统分配）
-        Server server = ServerBuilder.forPort(0)
-                .addService(new DeviceServiceImpl())
-                .build()
-                .start();
-        int port = server.getPort();
+        Server server = null;
+        ManagedChannel channel = null;
+        try {
+            // 启动服务端（端口 0 = 系统分配）
+            server = ServerBuilder.forPort(0)
+                    .addService(new DeviceServiceImpl())
+                    .build()
+                    .start();
+            int port = server.getPort();
 
-        ManagedChannel channel = ManagedChannelBuilder.forAddress("127.0.0.1", port)
-                .usePlaintext()
-                .build();
-        try (GrpcTransport transport = new GrpcTransport("127.0.0.1:" + port, channel)) {
-            // 注册 gRPC 生成的 blocking stub
-            transport.registerStub(
-                    "cordis.demo.v1.DeviceService",
-                    DeviceServiceGrpc.newBlockingStub(channel));
+            channel = ManagedChannelBuilder.forAddress("127.0.0.1", port)
+                    .usePlaintext()
+                    .build();
+            try (GrpcTransport transport = new GrpcTransport("127.0.0.1:" + port, channel)) {
+                // 注册 gRPC 生成的 blocking stub
+                transport.registerStub(
+                        "cordis.demo.v1.DeviceService",
+                        DeviceServiceGrpc.newBlockingStub(channel));
 
-            String fqn = "cordis.demo.v1.DeviceService";
+                String fqn = "cordis.demo.v1.DeviceService";
 
-            // 反射调用 stub.query(request) —— 方法名 query 与生成类一致
-            DemoProto.QueryResponse q = transport.invoke(
-                    fqn, "query", new Object[]{DemoProto.QueryRequest.newBuilder()
-                            .setDeviceName("dev1").build()},
-                    DemoProto.QueryResponse.class);
-            assertNotNull(q);
-            assertEquals("QUERY:dev1", q.getStatus());
+                // 反射调用 stub.query(request) —— 方法名 query 与生成类一致
+                DemoProto.QueryResponse q = transport.invoke(
+                        fqn, "query", new Object[]{DemoProto.QueryRequest.newBuilder()
+                                .setDeviceName("dev1").build()},
+                        DemoProto.QueryResponse.class);
+                assertNotNull(q);
+                assertEquals("QUERY:dev1", q.getStatus());
 
-            DemoProto.ControlResponse c = transport.invoke(
-                    fqn, "control", new Object[]{DemoProto.ControlRequest.newBuilder()
-                            .setDeviceName("dev1").setCommand("on").build()},
-                    DemoProto.ControlResponse.class);
-            assertEquals(true, c.getSuccess());
+                DemoProto.ControlResponse c = transport.invoke(
+                        fqn, "control", new Object[]{DemoProto.ControlRequest.newBuilder()
+                                .setDeviceName("dev1").setCommand("on").build()},
+                        DemoProto.ControlResponse.class);
+                assertEquals(true, c.getSuccess());
+            }
         } finally {
+            shutdownQuietly(channel, server);
+        }
+    }
+
+    private static void shutdownQuietly(ManagedChannel channel, Server server) {
+        if (channel != null) {
             channel.shutdownNow();
+        }
+        if (server != null) {
             server.shutdown();
-            server.awaitTermination(5, TimeUnit.SECONDS);
+            try {
+                if (!server.awaitTermination(10, TimeUnit.SECONDS)) {
+                    server.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                server.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
     @Test
     void stubViaGrpcTransportIsTransparentToCaller() throws Exception {
-        Server server = ServerBuilder.forPort(0)
-                .addService(new DeviceServiceImpl())
-                .build()
-                .start();
-        ManagedChannel channel = ManagedChannelBuilder.forAddress("127.0.0.1", server.getPort())
-                .usePlaintext().build();
-
-        // 定义一个与生成的 grpc stub 方法签名一致的 Java 接口（用于动态代理）
-        GrpcDeviceService grpcService = new GrpcDeviceService() {
-            @Override
-            public DemoProto.QueryResponse query(DemoProto.QueryRequest req) {
-                return DeviceServiceGrpc.newBlockingStub(channel).query(req);
-            }
-        };
-        // 注册到 Context（FQN 键）
-        Context root = new Context();
-        root.provide("cordis.demo.v1.DeviceService", grpcService);
-
+        Server server = null;
+        ManagedChannel channel = null;
         try {
+            server = ServerBuilder.forPort(0)
+                    .addService(new DeviceServiceImpl())
+                    .build()
+                    .start();
+            // 匿名类要用 effectively final 的 channel
+            ManagedChannel stubChannel = ManagedChannelBuilder
+                    .forAddress("127.0.0.1", server.getPort())
+                    .usePlaintext().build();
+            channel = stubChannel;
+
+            // 定义一个与生成的 grpc stub 方法签名一致的 Java 接口（用于动态代理）
+            GrpcDeviceService grpcService = new GrpcDeviceService() {
+                @Override
+                public DemoProto.QueryResponse query(DemoProto.QueryRequest req) {
+                    return DeviceServiceGrpc.newBlockingStub(stubChannel).query(req);
+                }
+            };
+            // 注册到 Context（FQN 键）
+            Context root = new Context();
+            root.provide("cordis.demo.v1.DeviceService", grpcService);
+
             // 调用方仍用普通动态代理 stub
             com.cordis.proto.StubFactory factory =
                     new com.cordis.proto.StubFactory(new com.cordis.transport.LocalTransport(root));
@@ -109,9 +133,7 @@ class GrpcTransportTest {
                     DemoProto.QueryRequest.newBuilder().setDeviceName("s1").build());
             assertEquals("QUERY:s1", r.getStatus());
         } finally {
-            channel.shutdownNow();
-            server.shutdown();
-            server.awaitTermination(5, TimeUnit.SECONDS);
+            shutdownQuietly(channel, server);
         }
     }
 

@@ -66,19 +66,23 @@ class ContextLifecycleTest {
         int threads = 8;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
-        for (int i = 0; i < threads; i++) {
-            pool.submit(() -> {
-                try {
-                    start.await();
-                    root.emit("ping", "x");
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
+        try {
+            for (int i = 0; i < threads; i++) {
+                pool.submit(() -> {
+                    try {
+                        start.await();
+                        root.emit("ping", "x");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            }
+            start.countDown();
+            pool.shutdown();
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
         }
-        start.countDown();
-        pool.shutdown();
-        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
         assertEquals(1, calls.get(), "once 监听器在并发 emit 下也应只触发一次");
     }
 
@@ -252,10 +256,10 @@ class ContextLifecycleTest {
         });
         loader.start();
         try {
-            assertTrue(applyEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(applyEntered.await(10, TimeUnit.SECONDS));
             root.unload("loading");
             releaseApply.countDown();
-            loader.join(5000);
+            loader.join(10000);
 
             assertFalse(loader.isAlive());
             assertTrue(failure.get() instanceof com.cordis.exception.CordisException,
@@ -264,7 +268,7 @@ class ContextLifecycleTest {
             assertEquals(0, root.effects().size(), "被取消的加载不得残留 plugin effect");
         } finally {
             releaseApply.countDown();
-            loader.join(5000);
+            loader.join(10000);
             root.dispose();
         }
     }
@@ -357,7 +361,7 @@ class ContextLifecycleTest {
                 root.once("once", payload -> fired.incrementAndGet());
                 start.countDown();
                 pool.shutdown();
-                assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+                assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS));
                 assertEquals(1, fired.get());
                 assertEquals(0, listenerCount(root));
             } finally {

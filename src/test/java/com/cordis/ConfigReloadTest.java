@@ -3,6 +3,7 @@ package com.cordis;
 import com.cordis.config.ConfigReloader;
 import com.cordis.config.CordisConfigLoader;
 import com.cordis.exception.ServiceNotFoundException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -77,6 +78,14 @@ class ConfigReloadTest {
         }
     }
 
+    /** 清掉跨用例共享的静态状态 */
+    @BeforeEach
+    void resetStaticPluginState() {
+        CounterPlugin.alive.set(0);
+        CounterPlugin.configured.clear();
+        SlowPlugin.slow = false;
+    }
+
     private static String yaml(String tag) {
         return """
                 plugins:
@@ -109,8 +118,8 @@ class ConfigReloadTest {
             Files.writeString(yml, yaml("gen2"), StandardCharsets.UTF_8);
 
             // 轮询线程应在 ~60ms 内感知变化并重建
-            long deadline = System.currentTimeMillis() + 3000;
-            while (reloads.get() < 2 && System.currentTimeMillis() < deadline) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (reloads.get() < 2 && System.nanoTime() < deadline) {
                 Thread.sleep(20);
             }
             assertEquals(2, reloads.get());
@@ -207,13 +216,19 @@ class ConfigReloadTest {
                     failures.add(t);
                 }
             });
-            starter.start();
-            closer.start();
-            starter.join(2000);
-            closer.join(2000);
+            try {
+                starter.start();
+                closer.start();
+                starter.join(5000);
+                closer.join(5000);
+                assertFalse(starter.isAlive(), "starter 线程必须已结束");
+                assertFalse(closer.isAlive(), "closer 线程必须已结束");
 
-            assertTrue(failures.isEmpty(), "start/close 并发不应抛出异常: " + failures);
-            root.dispose();
+                assertTrue(failures.isEmpty(), "start/close 并发不应抛出异常: " + failures);
+            } finally {
+                reloader.close();
+                root.dispose();
+            }
         }
     }
 
@@ -580,20 +595,24 @@ class ConfigReloadTest {
 
             int threads = 8;
             ExecutorService pool = Executors.newFixedThreadPool(threads);
-            CountDownLatch start = new CountDownLatch(1);
-            for (int i = 0; i < threads; i++) {
-                pool.submit(() -> {
-                    try {
-                        start.await();
-                        reloader.reloadNow();
-                    } catch (Exception e) {
-                        // 记录失败不影响泄漏断言
-                    }
-                });
+            try {
+                CountDownLatch start = new CountDownLatch(1);
+                for (int i = 0; i < threads; i++) {
+                    pool.submit(() -> {
+                        try {
+                            start.await();
+                            reloader.reloadNow();
+                        } catch (Exception e) {
+                            // 记录失败不影响泄漏断言
+                        }
+                    });
+                }
+                start.countDown();
+                pool.shutdown();
+                assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS));
+            } finally {
+                pool.shutdownNow();
             }
-            start.countDown();
-            pool.shutdown();
-            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
             SlowPlugin.slow = false;
 
             assertEquals(2, reloader.generation(), "并发 reload 只应推进一代");
@@ -624,8 +643,8 @@ class ConfigReloadTest {
                         className: com.cordis.ConfigReloadTest$SlowPlugin
                     """, StandardCharsets.UTF_8);
 
-            long deadline = System.currentTimeMillis() + 3000;
-            while (reloader.generation() == 0 && System.currentTimeMillis() < deadline) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (reloader.generation() == 0 && System.nanoTime() < deadline) {
                 Thread.sleep(20);
             }
             assertEquals(1, reloader.generation());

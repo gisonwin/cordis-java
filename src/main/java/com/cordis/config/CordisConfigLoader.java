@@ -26,8 +26,10 @@ public final class CordisConfigLoader {
      * 允许被配置实例化的插件包前缀。默认只放行 com.cordis，
      * 其他包须由部署方通过 {@link #allowPackages(String...)} 显式放行。
      */
+    private static final String KERNEL_PACKAGE = "com.cordis";
+
     private static final CopyOnWriteArrayList<String> ALLOWED_PACKAGES =
-            new CopyOnWriteArrayList<>(List.of("com.cordis"));
+            new CopyOnWriteArrayList<>(List.of(KERNEL_PACKAGE));
 
     /** 追加允许的包前缀（末尾的点号会被归一化）；影响后续所有 load */
     public static void allowPackages(String... prefixes) {
@@ -38,6 +40,22 @@ public final class CordisConfigLoader {
             String normalized = prefix.endsWith(".") ? prefix.substring(0, prefix.length() - 1) : prefix;
             if (!ALLOWED_PACKAGES.contains(normalized)) {
                 ALLOWED_PACKAGES.add(normalized);
+            }
+        }
+    }
+
+    /**
+     * 移除已放行的包前缀（末尾的点号会被归一化）；不存在时忽略。
+     * 内核包 {@code com.cordis} 始终保留。
+     */
+    public static void disallowPackages(String... prefixes) {
+        for (String prefix : prefixes) {
+            if (prefix == null || prefix.isBlank()) {
+                throw new IllegalArgumentException("package prefix must not be blank");
+            }
+            String normalized = prefix.endsWith(".") ? prefix.substring(0, prefix.length() - 1) : prefix;
+            if (!KERNEL_PACKAGE.equals(normalized)) {
+                ALLOWED_PACKAGES.remove(normalized);
             }
         }
     }
