@@ -20,19 +20,35 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   benchmark:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Checkout main baseline
+        if: github.ref != 'refs/heads/main'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: baseline
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Run benchmark
+      - name: Run baseline benchmark (main, same runner)
+        if: github.ref != 'refs/heads/main'
+        working-directory: baseline
+        env:
+          MVN_OFFLINE: ""
+        run: |
+          LAYER=all THREADS=8 WARMUP=1 MEASURE=3 REPEATS=3 CYCLES=20 \
+            JMH_WARMUP=1 JMH_MEASURE=2 JMH_FORKS=1 JMH_THREADS=2 \
+            OUT=/tmp/bench-baseline/report.json \
+            JMH_OUT=/tmp/bench-baseline/jmh-l1.json \
+            ./scripts/run-benchmark.sh
+      - name: Run benchmark (current)
         env:
           MVN_OFFLINE: ""
         run: |
@@ -45,32 +61,8 @@ jobs:
         with:
           name: benchmark-baseline
           path: docs/evidence/benchmark/report.json
-      - name: Find latest main baseline run
-        if: github.ref != 'refs/heads/main'
-        id: baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          RUN_ID=$(gh run list --workflow benchmark.yml --branch main --status success \
-            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -n "$RUN_ID" ]; then
-            echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Download baseline report
-        if: github.ref != 'refs/heads/main' && steps.baseline.outputs.run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: benchmark-baseline
-          path: /tmp/bench-baseline
-          run-id: ${{ steps.baseline.outputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
       - name: Regression gate
-        if: github.ref != 'refs/heads/main' && steps.baseline.outputs.run_id != ''
+        if: github.ref != 'refs/heads/main'
         run: |
-          if [ -f /tmp/bench-baseline/report.json ]; then
-            python3 scripts/compare-benchmark.py \
-              /tmp/bench-baseline/report.json docs/evidence/benchmark/report.json
-          else
-            echo "No baseline artifact; skip regression check"
-          fi
+          python3 scripts/compare-benchmark.py \
+            /tmp/bench-baseline/report.json docs/evidence/benchmark/report.json
