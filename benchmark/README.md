@@ -30,7 +30,7 @@ COLLECT_SYSTEM=1 ASYNC_PROFILER_HOME=/path/to/async-profiler ./scripts/run-bench
 # 环境隔离与长稳（12–24h）
 CPU_CORES=0-3 ULIMIT_NOFILE=65535 ENDURANCE=1 ./scripts/run-benchmark.sh
 
-# 回归门禁（与基线报告对比，QPS 下降>15% / P99 上升>20% / 错误率上升>0.5% 则失败）
+# 回归门禁（与基线报告对比，重复场景取均值；L1/L2 硬阻断：QPS 降>15% / P99 升>20% / 错误率升>0.5%，L3/L4 仅报告）
 BASELINE_REPORT=docs/evidence/benchmark/baseline.json ./scripts/run-benchmark.sh
 ```
 
@@ -89,7 +89,7 @@ PYTHON=/tmp/bench-venv/bin/python ./scripts/run-benchmark.sh
 | 真实网络视角 | 独立进程 gRPC Mock 后端 + `GrpcRemoteView`，跨进程/跨机压测 |
 | 系统级指标 | `collect-system-metrics.sh`（pidstat CPU/上下文切换、可选 async-profiler 火焰图）、`parse-gc-log.py`（GC 停顿汇总）、`directMemoryUsedMb` |
 | 长稳 | `--endurance`（默认 12h 周期插拔）+ `CPU_CORES`/`ULIMIT_NOFILE` 环境隔离 |
-| 门禁 | `compare-benchmark.py` + `.github/workflows/benchmark.yml` 性能回归门禁 |
+| 门禁 | `compare-benchmark.py`（重复 label 聚合均值；L1/L2 硬阻断，L3/L4 仅报告）+ `.github/workflows/benchmark.yml` 性能回归门禁 |
 
 ## 指标
 

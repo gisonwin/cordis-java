@@ -21,7 +21,7 @@
 - **L3 毫秒级突发插拔**：50ms 间隔触发 58 次代际切换，HdrHistogram 显示 P9999=11µs、max=2.17ms，稳态 P99 恒为 1µs、0 错误。![突发抖动](l3_hotswap_burst.png)
 - **独立进程 gRPC 跨进程视角**：跨进程稳态 443.5 QPS（P99 42.8ms），叠加代际切换 905.4 QPS（P99 24.3ms、0 错误）。![REMOTE](remote_grpc_latency.png)
 - **系统级与 GC**：`pidstat` 采集压测 JVM 进程/线程 CPU 与上下文切换至 `system/`；GC 汇总 126 次、总停顿 219.8ms、最大 STW 14.0ms、P99 11.9ms；`directMemoryUsedMb` 纳入指标。
-- **长稳与门禁**：`--endurance`（默认 12h）、`CPU_CORES`/`ULIMIT_NOFILE` 隔离、`compare-benchmark.py` 与 `.github/workflows/benchmark.yml` 回归门禁。
+- **长稳与门禁**：`--endurance`（默认 12h）、`CPU_CORES`/`ULIMIT_NOFILE` 隔离、`compare-benchmark.py`（重复场景聚合均值；L1/L2 硬阻断，L3/L4 仅报告）与 `.github/workflows/benchmark.yml` 回归门禁。
 
 以下 §1–§5 为升级前的基线运行记录（2026-12-22T14:47:40Z，24 场景），结论方向一致。
 
