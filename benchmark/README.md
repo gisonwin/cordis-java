@@ -1,0 +1,148 @@
+# cordis-java Benchmark
+
+针对 `cordis-java` 元框架的四层 Benchmark：量化动态插拔插件瞬间的性能抖动与资源回收完整性。
+基于 JDK 21、内核制品以及 JMH / HdrHistogram，离线可跑。
+
+## 四层设计
+
+| 层 | 名称 | 内容 |
+|---|---|---|
+| **L1** | 零插件基线 | `Context` 原语（resolve/effect/derive/emit/dispatch）、`LocalTransport` stub、in-process `GrpcTransport` unary 的基础开销 |
+| **L2** | 静态插件稳态 | 插件链规模（1/5/20）× payload（64B/10KB）、菱形依赖、并发阶梯找吞吐拐点、四种事件分发模式 |
+| **L3** | 高并发动态热插拔冲击 | 80% 拐点并发下：`PluginResolver.unload + onAvailable`、`ConfigReloader` 代际切换；输出秒级 QPS/P99/P999/失败率与切换耗时 |
+| **L4** | 长稳与高频插拔疲劳 | 反复卸载/重载与代际切换，校验 `children/effects/listeners/threads/fd/activeServices` 回到基线 |
+
+## 运行
+
+```bash
+# 全层（JMH L1 + 四层压测 + 图表 + GC 汇总；默认 threads=16 warmup=2s measure=5s repeats=3 cycles=100）
+./scripts/run-benchmark.sh
+
+# 指定层与参数
+LAYER=l3 THREADS=16 WARMUP=2 MEASURE=5 REPEATS=3 ./scripts/run-benchmark.sh
+
+# 真实跨进程 gRPC 视角（自动拉起独立进程 Mock 后端）
+START_GRPC_BACKEND=1 ./scripts/run-benchmark.sh
+
+# 系统级采集（pidstat CPU/上下文切换 + 可选 async-profiler 火焰图）
+COLLECT_SYSTEM=1 ASYNC_PROFILER_HOME=/path/to/async-profiler ./scripts/run-benchmark.sh
+
+# 环境隔离与长稳（12–24h）
+CPU_CORES=0-3 ULIMIT_NOFILE=65535 ENDURANCE=1 ./scripts/run-benchmark.sh
+
+# 回归门禁（与基线报告对比，QPS 下降>15% / P99 上升>20% / 错误率上升>0.5% 则失败）
+BASELINE_REPORT=docs/evidence/benchmark/baseline.json ./scripts/run-benchmark.sh
+```
+
+`--layer jmh` 单独运行 JMH L1（`jmh-l1.json` 含 score ± 99% 置信区间）。JMH 以独立 `java -cp` 启动，保证 fork 子进程 classpath 完整。
+
+命令行参数：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--layer` | `all` | `l1` / `l2` / `l3` / `l4` / `jmh` / `all` |
+| `--threads` | `16` | 压测并发线程数（L2 矩阵固定值） |
+| `--warmup` | `2` | 预热秒数 |
+| `--measure` | `5` | 每场景测量秒数 |
+| `--plugins` | `10` | 预留插件规模参数 |
+| `--cycles` | `100` | L4 插拔循环次数 |
+| `--repeats` | `3` | L2 并发阶梯 / 拐点估算的重复轮数（输出均值±标准差） |
+| `--endurance` | 关 | L4 长稳模式，按 `endurance.hours`（默认 12h）持续周期插拔 |
+| `--remote-target` | 无 | 独立进程 gRPC 后端 `host:port`，开启跨进程视角 |
+| `--jmh-out` | `docs/evidence/benchmark/jmh-l1.json` | JMH L1 报告路径 |
+| `--out` | `docs/evidence/benchmark/report.json` | JSON 报告输出路径 |
+
+## 图表形式（matplotlib）
+
+`benchmark/plot.py` 读取 `report.json` 绘制各层折线/曲线图，输出到报告同目录：
+
+| 图表 | 内容 |
+|---|---|
+| `l1_baseline_qps.png` / `l1_baseline_latency.png` | L1 各原语吞吐与 P50/P90/P99/P999 分位曲线 |
+| `l2_concurrency_knee.png` | L2 并发阶梯 QPS 与 P99/P999 双轴折线（吞吐拐点） |
+| `l2_plugin_scale.png` | L2 插件规模 × payload 的吞吐与 P99 曲线 |
+| `l3_hotswap_unload.png` / `l3_hotswap_reloader.png` | L3 秒级窗口 QPS/P99/P999 曲线、累计错误数，虚线标注每次热插拔时刻 |
+| `l3_swap_duration_unload.png` / `l3_swap_duration_reloader.png` | L3 每次切换耗时折线 |
+| `l4_fatigue_resolver.png` / `l4_fatigue_reloader.png` | L4 逐轮插拔耗时与存活资源数（children/effects/listeners/threads）趋势 |
+
+`scripts/run-benchmark.sh` 在结束后自动调用 `plot.py`（检测到 matplotlib 时；可用 `PYTHON` 指定解释器，未安装则跳过）。单独出图：
+
+```bash
+python3 benchmark/plot.py                    # 默认读 docs/evidence/benchmark/report.json
+python3 benchmark/plot.py <报告.json> <输出目录>
+```
+
+依赖安装（系统 Python 若为 PEP 668 托管环境，用 venv）：
+
+```bash
+python3 -m venv /tmp/bench-venv && /tmp/bench-venv/bin/pip install matplotlib
+PYTHON=/tmp/bench-venv/bin/python ./scripts/run-benchmark.sh
+```
+
+## 对外发布级能力
+
+| 项 | 实现 |
+|---|---|
+| L1 精度 | JMH（fork 隔离、预热、Blackhole、99% 置信区间），`JmhL1.java` |
+| 统计严谨性 | L2 拐点每档 `--repeats` 轮重复，均值±标准差与 95% CI（`Stats.java`） |
+| 热插拔冲击 | L3 毫秒级突发插拔（50ms 间隔）+ HdrHistogram 长尾分位（P9999） |
+| 真实网络视角 | 独立进程 gRPC Mock 后端 + `GrpcRemoteView`，跨进程/跨机压测 |
+| 系统级指标 | `collect-system-metrics.sh`（pidstat CPU/上下文切换、可选 async-profiler 火焰图）、`parse-gc-log.py`（GC 停顿汇总）、`directMemoryUsedMb` |
+| 长稳 | `--endurance`（默认 12h 周期插拔）+ `CPU_CORES`/`ULIMIT_NOFILE` 环境隔离 |
+| 门禁 | `compare-benchmark.py` + `.github/workflows/benchmark.yml` 性能回归门禁 |
+
+## 指标
+
+- 吞吐与延迟：`qps`、`p50Ms` / `p90Ms` / `p99Ms` / `p999Ms` / `maxMs`，以及 HdrHistogram 微秒分位 `histogram`（含 P9999/总采样数）；
+- 堆外：`directMemoryUsedMb`（Netty/gRPC Direct Memory）；
+- 错误率：`errors` / `errorRate`（热插拔窗口内的服务解析失效、超时等）；
+- 资源：`heapUsedMb`、`metaspaceUsedMb`、`gcCount` / `gcTimeMs`、`threadCount` / `cordisThreads`、`fdCount`；
+- 热插拔：`swaps[].durationMs`（切换耗时）、秒级 `seconds[]` 窗口曲线（QPS/P99/P999/错误数）。
+
+## 泄漏判据说明
+
+`CordisConfigLoader` 从 classpath 反射实例化插件，不创建新 ClassLoader，因此
+Metaspace 仅作辅助观察（增长 >64MB 才报警）；真正的泄漏判据是：
+
+- `Context.children()` 回到基线；
+- 根 `EffectStack.size()` 回到基线；
+- `serviceListeners` / `serviceLocators` 数量不增长；
+- `cordis-*` 线程数不增长；
+- FD 数不增长（阈值 +5）；
+- 夹具 `ACTIVE_SERVICES` 归零（或与首代基线一致）。
+
+L4 对每项判据输出 `[OK] 资源回收干净` 或 `[LEAK?] <明细>`。
+
+## 报告结构
+
+```json
+{
+  "layer": "all",
+  "threads": 16,
+  "warmupSec": 2,
+  "measureSec": 5,
+  "cycles": 100,
+  "wallMs": 123456,
+  "environment": {
+    "timestamp": "2026-12-22T...", "hostname": "...", "pid": 12345,
+    "jdk": "21.x", "jvmVendor": "...", "jvmName": "...", "jvmVersion": "...",
+    "jvmArgs": ["-Xms1g", "-Xmx1g", "-XX:MaxMetaspaceSize=512m", "-XX:+UseG1GC", ...],
+    "heapInitMb": 1024, "heapMaxMb": 1024, "gcCollectors": ["G1 Young Generation", ...],
+    "os": "Linux", "osVersion": "...", "osArch": "amd64",
+    "availableProcessors": 8, "cpuModel": "Intel(R) Core(TM) ...", "totalMemoryMb": 11937
+  },
+  "scenarios": [
+    { "label": "L1 resolve", "metrics": { "qps": 0, "p99Ms": 0, "...": 0 }, "series": [] }
+  ]
+}
+```
+
+结果默认归档到 `docs/evidence/benchmark/`。
+
+## 环境锁定建议
+
+- 独立容器/物理机，`taskset -c 0-3` 绑核；
+- 固定堆与 Metaspace：`-Xms1g -Xmx1g -XX:MaxMetaspaceSize=512m -XX:+UseG1GC`（见 `scripts/run-benchmark.sh` 的 `JVM_OPTS`）；
+- 调大 `ulimit -n`，关闭无关后台进程；
+- 剖析：`jcmd <pid> GC.class_histogram`、Async-Profiler 火焰图；
+- `scripts/run-benchmark.sh` 会将 GC 日志输出到 `docs/evidence/benchmark/gc.log`（由 `scripts/parse-gc-log.py` 汇总为 `gc-summary.json`）。

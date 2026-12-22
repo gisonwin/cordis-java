@@ -1,0 +1,12 @@
+{
+  "kind": "jmh-l1",
+  "environment": {"timestamp":"2026-12-22T15:22:01.210080794Z","hostname":"gison-ThinkPad","pid":852901,"jdk":"21.0.5","jvmVendor":"Oracle Corporation","jvmName":"Java HotSpot(TM) 64-Bit Server VM","jvmVersion":"21.0.5+9-LTS-239","jvmArgs":["-Djmh.warmup=1","-Djmh.measure=2","-Djmh.forks=1","-Djmh.threads=2"],"heapInitMb":184,"heapMaxMb":2916,"gcCollectors":["G1 Young Generation","G1 Concurrent GC","G1 Old Generation"],"os":"Linux","osVersion":"7.0.0-44-generic","osArch":"amd64","availableProcessors":4,"cpuModel":"Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz","totalMemoryMb":11657},
+  "benchmarks": [
+    {"name":"com.cordis.bench.JmhL1.deriveDispose","score":1024597.58,"error":null,"unit":"ops/s","confidence":0.99},
+    {"name":"com.cordis.bench.JmhL1.dispatchSerial","score":14578402.78,"error":null,"unit":"ops/s","confidence":0.99},
+    {"name":"com.cordis.bench.JmhL1.effectPushRemove","score":5760488.08,"error":null,"unit":"ops/s","confidence":0.99},
+    {"name":"com.cordis.bench.JmhL1.emitNoHandler","score":240694630.08,"error":null,"unit":"ops/s","confidence":0.99},
+    {"name":"com.cordis.bench.JmhL1.localStubEcho","score":200491583.05,"error":null,"unit":"ops/s","confidence":0.99},
+    {"name":"com.cordis.bench.JmhL1.resolve","score":304450056.36,"error":null,"unit":"ops/s","confidence":0.99}
+  ]
+}

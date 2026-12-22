@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# cordis-java 对外发布级分层 Benchmark 一键入口。
+# 支持 JMH L1、四层压测、独立进程 gRPC 视角、系统级采集、长稳与门禁对比。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -z "${JAVA_HOME:-}" && -d /opt/java/jdk ]]; then
+  export JAVA_HOME=/opt/java/jdk
+fi
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+if [[ -z "${MAVEN_BIN:-}" ]]; then
+  if [[ -x "$ROOT/mvnw" ]]; then
+    MAVEN_BIN="$ROOT/mvnw"
+  elif [[ -x /opt/maven/bin/mvn ]]; then
+    MAVEN_BIN=/opt/maven/bin/mvn
+  else
+    MAVEN_BIN="mvn"
+  fi
+fi
+MVN_OFFLINE="${MVN_OFFLINE--o}"
+
+THREADS="${THREADS:-16}"
+WARMUP="${WARMUP:-2}"
+MEASURE="${MEASURE:-5}"
+CYCLES="${CYCLES:-100}"
+REPEATS="${REPEATS:-3}"
+LAYER="${LAYER:-all}"
+OUT="${OUT:-docs/evidence/benchmark/report.json}"
+JMH_OUT="${JMH_OUT:-docs/evidence/benchmark/jmh-l1.json}"
+PYTHON="${PYTHON:-python3}"
+BENCH_CP="$ROOT/benchmark/target/classes"
+
+# 固定 JVM 参数，便于结果复现（可按机器规格覆盖 JVM_OPTS）
+JVM_OPTS="${JVM_OPTS:--Xms1g -Xmx1g -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Xlog:gc*:file=$ROOT/docs/evidence/benchmark/gc.log:time,level,tags}"
+GC_LOG="$ROOT/docs/evidence/benchmark/gc.log"
+EXTRA_ARGS=""
+
+# 环境隔离：taskset 绑核（可选，如 CPU_CORES=0-3）
+if [[ -n "${CPU_CORES:-}" ]] && command -v taskset >/dev/null 2>&1; then
+  BIND="taskset -c $CPU_CORES"
+else
+  BIND=""
+fi
+if [[ -n "${ULIMIT_NOFILE:-}" ]]; then
+  ulimit -n "$ULIMIT_NOFILE"
+fi
+
+echo "== 0/5 环境预检 =="
+echo "  JDK: $(java -version 2>&1 | head -1)"
+echo "  CPU 核数: $(nproc) 绑核: ${CPU_CORES:-未设置}"
+echo "  ulimit -n: $(ulimit -n)"
+echo "  ASYNC_PROFILER_HOME: ${ASYNC_PROFILER_HOME:-未设置（火焰图可选）}"
+
+echo "== 1/5 构建并安装内核制品 =="
+"$MAVEN_BIN" -q $MVN_OFFLINE -f "$ROOT/pom.xml" -DskipTests install
+
+echo "== 2/5 编译 benchmark 模块（含 JMH 注解处理） =="
+"$MAVEN_BIN" -q $MVN_OFFLINE -f "$ROOT/benchmark/pom.xml" clean compile
+"$MAVEN_BIN" -q $MVN_OFFLINE -f "$ROOT/benchmark/pom.xml" dependency:build-classpath \
+  -Dmdep.outputFile=/tmp/cordis-bench-cp.txt
+FULL_CP="$BENCH_CP:$(cat /tmp/cordis-bench-cp.txt)"
+
+# 独立进程 gRPC 后端（跨进程/跨机视角）
+GRPC_PID=""
+if [[ -n "${REMOTE_TARGET:-}" ]]; then
+  EXTRA_ARGS="$EXTRA_ARGS --remote-target $REMOTE_TARGET"
+elif [[ "${START_GRPC_BACKEND:-0}" == "1" ]]; then
+  PORT_FILE=/tmp/cordis-bench-grpc.port
+  rm -f "$PORT_FILE"
+  java -cp "$FULL_CP" com.cordis.bench.GrpcServerMain 0 "$PORT_FILE" >/tmp/cordis-bench-grpc.log 2>&1 &
+  GRPC_PID=$!
+  for _ in $(seq 1 50); do
+    [[ -s "$PORT_FILE" ]] && break
+    sleep 0.1
+  done
+  REMOTE_TARGET="127.0.0.1:$(cat "$PORT_FILE")"
+  EXTRA_ARGS="$EXTRA_ARGS --remote-target $REMOTE_TARGET"
+  echo "  独立 gRPC 后端已启动: $REMOTE_TARGET (pid=$GRPC_PID)"
+fi
+
+cleanup() {
+  if [[ -n "${GRPC_PID:-}" ]]; then
+    kill "$GRPC_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+# JMH L1（fork 隔离、置信区间）；独立 java -cp，保证 fork 子进程 classpath 完整
+echo "== 3/5 JMH L1 微基准（fork/预热/Blackhole/99% CI） =="
+if [[ "$LAYER" == "all" || "$LAYER" == "jmh" || "$LAYER" == "l1" ]]; then
+  java ${JMH_WARMUP:+-Djmh.warmup=$JMH_WARMUP} ${JMH_MEASURE:+-Djmh.measure=$JMH_MEASURE} \
+    ${JMH_FORKS:+-Djmh.forks=$JMH_FORKS} ${JMH_THREADS:+-Djmh.threads=$JMH_THREADS} \
+    -cp "$FULL_CP" com.cordis.bench.JmhL1 "$JMH_OUT"
+fi
+if [[ "$LAYER" == "jmh" ]]; then
+  echo "== 完成，JMH 报告：$JMH_OUT =="
+  exit 0
+fi
+
+echo "== 4/5 分层压测 (layer=$LAYER threads=$THREADS warmup=${WARMUP}s measure=${MEASURE}s repeats=$REPEATS cycles=$CYCLES) =="
+cd "$ROOT"
+ARGS="--layer $LAYER --threads $THREADS --warmup $WARMUP --measure $MEASURE --cycles $CYCLES --repeats $REPEATS --out $OUT --jmh-out $JMH_OUT $EXTRA_ARGS"
+if [[ "${ENDURANCE:-0}" == "1" ]]; then
+  ARGS="$ARGS --endurance"
+fi
+mkdir -p "$(dirname "$GC_LOG")"
+rm -f "$GC_LOG"
+
+# 后台启动压测 JVM，使系统级采集针对真实 JVM PID
+$BIND java $JVM_OPTS -cp "$FULL_CP" com.cordis.bench.BenchmarkMain $ARGS &
+BENCH_PID=$!
+
+# 系统级指标采集（pidstat CPU/上下文切换 + 可选火焰图）
+MON_PID=""
+if [[ "${COLLECT_SYSTEM:-0}" == "1" ]] && command -v pidstat >/dev/null 2>&1; then
+  EST_SEC=$(( (WARMUP + MEASURE) * 15 + 60 ))
+  ASPROF_DURATION="${ASPROF_DURATION:-$EST_SEC}" \
+    "$ROOT/scripts/collect-system-metrics.sh" "$BENCH_PID" "$ROOT/docs/evidence/benchmark/system" >/tmp/cordis-bench-sys.log 2>&1 &
+  MON_PID=$!
+fi
+
+BENCH_RC=0
+wait "$BENCH_PID" || BENCH_RC=$?
+if [[ -n "$MON_PID" ]]; then
+  kill -TERM "$MON_PID" 2>/dev/null || true
+  wait "$MON_PID" 2>/dev/null || true
+  cat /tmp/cordis-bench-sys.log 2>/dev/null || true
+fi
+if [[ "$BENCH_RC" -ne 0 ]]; then
+  echo "压测进程退出码：$BENCH_RC" >&2
+  exit "$BENCH_RC"
+fi
+
+# GC 日志解析
+if [[ -f "$GC_LOG" ]] && "$PYTHON" -c "import json" >/dev/null 2>&1; then
+  echo "== GC 停顿汇总 =="
+  "$PYTHON" "$ROOT/scripts/parse-gc-log.py" "$GC_LOG" "$ROOT/docs/evidence/benchmark/gc-summary.json"
+fi
+
+# 图表
+echo "== 5/5 生成图表 =="
+if "$PYTHON" -c "import matplotlib" >/dev/null 2>&1; then
+  "$PYTHON" "$ROOT/benchmark/plot.py" "$OUT" "$(dirname "$OUT")"
+else
+  echo "  跳过：未找到 matplotlib（可 pip install matplotlib 或设置 PYTHON）"
+fi
+
+# 回归门禁（可选，与基线对比）
+if [[ -n "${BASELINE_REPORT:-}" ]]; then
+  echo "== 性能回归门禁 =="
+  "$PYTHON" "$ROOT/scripts/compare-benchmark.py" "$BASELINE_REPORT" "$OUT"
+fi
+
+echo "== 完成，报告：$OUT =="

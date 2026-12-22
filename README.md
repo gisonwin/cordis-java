@@ -101,6 +101,14 @@ mvn test
 mvn clean package
 ```
 
+分层 Benchmark（L1 零插件基线 / L2 静态稳态 / L3 热插拔冲击 / L4 插拔疲劳）：
+
+```bash
+./scripts/run-benchmark.sh
+```
+
+说明见 [benchmark/README.md](benchmark/README.md)，本次结果与图表见 [基准报告](docs/evidence/benchmark/REPORT.md)。
+
 ## 外部扩展与示例
 
 - 外部扩展指南见 [docs/EXTENDING.md](docs/EXTENDING.md)；
