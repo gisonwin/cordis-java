@@ -16,7 +16,7 @@
 
 在原有四层框架上补齐了发布级所需的统计严谨性、真实网络视角与系统级观测：
 
-- **L1 JMH**（`jmh-l1.json`，fork=1/预热/Blackhole/99% CI）：`resolve` 304.5M ops/s、`emitNoHandler` 240.7M、`localStubEcho` 200.5M、`dispatchSerial` 14.6M、`effectPushRemove` 5.8M、`deriveDispose` 1.0M。![JMH](l1_jmh_throughput.png)
+- **L1 JMH**（`jmh-l1.json`，fork=2/预热/Blackhole/99.9% CI）：`resolve` 296.7M±59.9M ops/s、`emitNoHandler` 213.4M±99.6M、`localStubEcho` 213.1M±41.6M、`dispatchSerial` 17.0M±2.4M、`effectPushRemove` 9.7M±0.4M、`deriveDispose` 1.8M±0.06M。![JMH](l1_jmh_throughput.png)
 - **L2 多轮重复**：并发阶梯每档 2 轮，输出均值±标准差与 95% CI（见 `report.json` 各 ramp 场景）。
 - **L3 毫秒级突发插拔**：50ms 间隔触发 58 次代际切换，HdrHistogram 显示 P9999=11µs、max=2.17ms，稳态 P99 恒为 1µs、0 错误。![突发抖动](l3_hotswap_burst.png)
 - **独立进程 gRPC 跨进程视角**：跨进程稳态 443.5 QPS（P99 42.8ms），叠加代际切换 905.4 QPS（P99 24.3ms、0 错误）。![REMOTE](remote_grpc_latency.png)

@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * L1 零插件基线的 JMH 实现：fork 隔离、充分预热、Blackhole 防死代码消除，
- * 输出吞吐与延迟的均值 ± 置信区间（score ± error）。
+ * 输出吞吐与 JMH 标准误差（score ± 99.9% 置信区间半宽）。
  *
  * <p>独立于自研 Harness 运行（JMH 需要独占 JVM 及注解处理生成的 BenchmarkList），
  * 由 {@code --layer jmh} 或 {@code scripts/run-benchmark.sh} 单独触发。</p>
@@ -120,11 +120,11 @@ public class JmhL1 {
             for (RunResult rr : results) {
                 Result<?> primary = rr.getPrimaryResult();
                 double score = primary.getScore();
-                double error = primary.getStatistics().getMeanErrorAt(0.99);
+                double error = primary.getScoreError();
                 String unit = primary.getScoreUnit();
                 String errJson = Double.isFinite(error) ? String.format(java.util.Locale.ROOT, "%.2f", error) : "null";
                 sb.append(String.format(java.util.Locale.ROOT,
-                        "    {\"name\":\"%s\",\"score\":%.2f,\"error\":%s,\"unit\":\"%s\",\"confidence\":0.99}",
+                        "    {\"name\":\"%s\",\"score\":%.2f,\"error\":%s,\"unit\":\"%s\",\"confidence\":0.999}",
                         rr.getParams().getBenchmark(), score, errJson, unit));
                 sb.append(++i < results.size() ? ",\n" : "\n");
             }

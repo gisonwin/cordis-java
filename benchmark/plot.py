@@ -220,7 +220,7 @@ def plot_remote(scenarios: list[dict], out_dir: Path) -> None:
 
 
 def plot_jmh(jmh_report: Path, out_dir: Path) -> None:
-    """JMH L1 吞吐及 99% 置信区间误差棒。"""
+    """JMH L1 吞吐及 99.9% 置信区间误差棒。"""
     if not jmh_report.exists():
         return
     data = json.loads(jmh_report.read_text(encoding="utf-8"))
@@ -233,7 +233,7 @@ def plot_jmh(jmh_report: Path, out_dir: Path) -> None:
     fig, ax = plt.subplots(figsize=(10, 4.5))
     ax.barh(names, scores, xerr=errors, color=COLORS[0], capsize=4, alpha=0.85)
     ax.set_xscale("log")
-    ax.set_xlabel("吞吐 ops/s（对数轴，误差棒为 99% CI）")
+    ax.set_xlabel("吞吐 ops/s（对数轴，误差棒为 99.9% CI）")
     ax.set_title("L1 JMH 微基准 · 吞吐与置信区间")
     ax.grid(True, alpha=0.3, axis="x")
     fig.tight_layout()

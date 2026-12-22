@@ -34,7 +34,7 @@ CPU_CORES=0-3 ULIMIT_NOFILE=65535 ENDURANCE=1 ./scripts/run-benchmark.sh
 BASELINE_REPORT=docs/evidence/benchmark/baseline.json ./scripts/run-benchmark.sh
 ```
 
-`--layer jmh` 单独运行 JMH L1（`jmh-l1.json` 含 score ± 99% 置信区间）。JMH 以独立 `java -cp` 启动，保证 fork 子进程 classpath 完整。
+`--layer jmh` 单独运行 JMH L1（`jmh-l1.json` 含 score ± 99.9% 置信区间）。JMH 以独立 `java -cp` 启动，保证 fork 子进程 classpath 完整。
 
 命令行参数：
 
@@ -83,7 +83,7 @@ PYTHON=/tmp/bench-venv/bin/python ./scripts/run-benchmark.sh
 
 | 项 | 实现 |
 |---|---|
-| L1 精度 | JMH（fork 隔离、预热、Blackhole、99% 置信区间），`JmhL1.java` |
+| L1 精度 | JMH（fork 隔离、预热、Blackhole、99.9% 置信区间），`JmhL1.java` |
 | 统计严谨性 | L2 拐点每档 `--repeats` 轮重复，均值±标准差与 95% CI（`Stats.java`） |
 | 热插拔冲击 | L3 毫秒级突发插拔（50ms 间隔）+ HdrHistogram 长尾分位（P9999） |
 | 真实网络视角 | 独立进程 gRPC Mock 后端 + `GrpcRemoteView`，跨进程/跨机压测 |
