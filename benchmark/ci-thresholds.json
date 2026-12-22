@@ -1,0 +1,7 @@
+{
+  "qpsDropPct": 40.0,
+  "p99RisePct": 60.0,
+  "p99AbsMs": 0.1,
+  "errorRateRise": 0.005,
+  "enforcePrefixes": ["L1", "L2"]
+}

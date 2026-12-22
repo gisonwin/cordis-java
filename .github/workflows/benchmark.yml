@@ -65,4 +65,5 @@ jobs:
         if: github.ref != 'refs/heads/main'
         run: |
           python3 scripts/compare-benchmark.py \
-            /tmp/bench-baseline/report.json docs/evidence/benchmark/report.json
+            /tmp/bench-baseline/report.json docs/evidence/benchmark/report.json \
+            benchmark/ci-thresholds.json
