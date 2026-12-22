@@ -3,8 +3,8 @@
 | 项 | 内容 |
 |---|---|
 | 内核版本 | `com.cordis:cordis-java:0.3.0`（JDK 21） |
-| 执行时间 | 2026-12-22T15:24:07Z |
-| 运行方式 | `./scripts/run-benchmark.sh`（`LAYER=all THREADS=8 WARMUP=1 MEASURE=2 REPEATS=2 CYCLES=20 JMH_WARMUP=1 JMH_MEASURE=2 JMH_FORKS=1 JMH_THREADS=2 START_GRPC_BACKEND=1 COLLECT_SYSTEM=1`） |
+| 执行时间 | 全层报告 2026-12-22T15:24:07Z；JMH L1 2026-12-22T15:34:33Z |
+| 运行方式 | 全层：`LAYER=all THREADS=8 WARMUP=1 MEASURE=2 REPEATS=2 CYCLES=20 JMH_WARMUP=1 JMH_MEASURE=2 JMH_FORKS=1 JMH_THREADS=2 START_GRPC_BACKEND=1 COLLECT_SYSTEM=1 ./scripts/run-benchmark.sh`；JMH L1：`LAYER=jmh ./scripts/run-benchmark.sh`（默认 fork=2、预热 3 轮、测量 5 轮、4 线程，写入 `jmh-l1.json`） |
 | 机器 | `gison-ThinkPad`，Intel Core i5-5200U @ 2.20GHz，4 逻辑核，11.4GB 内存，Linux amd64（7.0.0-44-generic） |
 | JVM | Oracle HotSpot 21.0.5+9-LTS，`-Xms1g -Xmx1g -XX:MaxMetaspaceSize=512m -XX:+UseG1GC`，G1 收集器 |
 | 原始数据 | `report.json`（32 场景）、`jmh-l1.json`、`gc-summary.json`、`system/`；GC 日志 `gc.log` |
