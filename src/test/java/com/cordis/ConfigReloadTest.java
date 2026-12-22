@@ -50,7 +50,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** cordis.yml 配置加载与热重载测试。
+/**
+ * cordis.yml 配置加载与热重载测试。
+ * 
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 class ConfigReloadTest {
@@ -105,9 +107,11 @@ class ConfigReloadTest {
         Context root = new Context();
         AtomicInteger reloads = new AtomicInteger();
         AtomicReference<PluginResolver> lastResolver = new AtomicReference<>();
-        ConfigReloader reloader = new ConfigReloader(root, yml, 60)
-                .onReload(r -> { reloads.incrementAndGet(); lastResolver.set(r); });
-        try {
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 60)) {
+            reloader.onReload(r -> {
+                reloads.incrementAndGet();
+                lastResolver.set(r);
+            });
             assertTrue(reloader.start().reloadNow() == false);
             assertNotNull(reloader.currentResolver());
             assertTrue(reloader.currentResolver().isActivated("counter"));
@@ -128,8 +132,6 @@ class ConfigReloadTest {
             assertEquals("gen2", CounterPlugin.configured.get(CounterPlugin.configured.size() - 1));
             assertEquals(1, CounterPlugin.alive.get(), "旧代 dispose 后应只剩新一代的 1 个插件实例");
             assertNotNull(lastResolver.get());
-        } finally {
-            reloader.close();
         }
         assertEquals(0, CounterPlugin.alive.get());
     }
@@ -155,13 +157,15 @@ class ConfigReloadTest {
         Path yml = dir.resolve("cordis.yml");
         Files.writeString(yml, yaml("x"), StandardCharsets.UTF_8);
         Context root = new Context();
-        ConfigReloader reloader = new ConfigReloader(root, yml).start();
-        assertNotNull(reloader.currentResolver());
+        try (ConfigReloader reloader = new ConfigReloader(root, yml)) {
+            reloader.start();
+            assertNotNull(reloader.currentResolver());
 
-        root.dispose();
-        org.junit.jupiter.api.Assertions.assertThrows(com.cordis.exception.CordisException.class,
-                reloader::reloadNow, "root dispose 应通过 effect 关闭 reloader");
-        assertNull(reloader.currentResolver());
+            root.dispose();
+            org.junit.jupiter.api.Assertions.assertThrows(com.cordis.exception.CordisException.class,
+                    reloader::reloadNow, "root dispose 应通过 effect 关闭 reloader");
+            assertNull(reloader.currentResolver());
+        }
     }
 
     @Test
@@ -170,9 +174,8 @@ class ConfigReloadTest {
         Files.writeString(yml, yaml("ok"), StandardCharsets.UTF_8);
         Context root = new Context();
         AtomicInteger errors = new AtomicInteger();
-        ConfigReloader reloader = new ConfigReloader(root, yml, 60)
-                .onError(t -> errors.incrementAndGet());
-        try {
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 60)) {
+            reloader.onError(t -> errors.incrementAndGet());
             reloader.start();
             PluginResolver before = reloader.currentResolver();
             long gen = reloader.generation();
@@ -186,8 +189,6 @@ class ConfigReloadTest {
             assertTrue(errors.get() >= 1, "应回调 onError");
             assertEquals(before, reloader.currentResolver());
             assertEquals(gen, reloader.generation());
-        } finally {
-            reloader.close();
         }
     }
 
@@ -342,7 +343,7 @@ class ConfigReloadTest {
 
         Path wrap(FileSystem fs, Path real) {
             Path proxy = (Path) Proxy.newProxyInstance(Path.class.getClassLoader(),
-                    new Class<?>[]{Path.class}, (p, method, args) -> {
+                    new Class<?>[] { Path.class }, (p, method, args) -> {
                         if (method.getName().equals("getFileSystem")) {
                             return fs;
                         }
@@ -386,14 +387,14 @@ class ConfigReloadTest {
 
         @Override
         public SeekableByteChannel newByteChannel(Path path, Set<? extends OpenOption> options,
-                                                   FileAttribute<?>... attrs) throws IOException {
+                FileAttribute<?>... attrs) throws IOException {
             reads.incrementAndGet();
             return delegate.newByteChannel(real(path), options, attrs);
         }
 
         @Override
         public DirectoryStream<Path> newDirectoryStream(Path dir,
-                                                         DirectoryStream.Filter<? super Path> filter)
+                DirectoryStream.Filter<? super Path> filter)
                 throws IOException {
             return delegate.newDirectoryStream(real(dir), filter);
         }
@@ -440,26 +441,26 @@ class ConfigReloadTest {
 
         @Override
         public <V extends FileAttributeView> V getFileAttributeView(Path path, Class<V> type,
-                                                                    LinkOption... options) {
+                LinkOption... options) {
             return delegate.getFileAttributeView(real(path), type, options);
         }
 
         @Override
         public <A extends BasicFileAttributes> A readAttributes(Path path, Class<A> type,
-                                                                LinkOption... options)
+                LinkOption... options)
                 throws IOException {
             return delegate.readAttributes(real(path), type, options);
         }
 
         @Override
         public Map<String, Object> readAttributes(Path path, String attributes,
-                                                  LinkOption... options) throws IOException {
+                LinkOption... options) throws IOException {
             return delegate.readAttributes(real(path), attributes, options);
         }
 
         @Override
         public void setAttribute(Path path, String attribute, Object value,
-                                 LinkOption... options) throws IOException {
+                LinkOption... options) throws IOException {
             delegate.setAttribute(real(path), attribute, value, options);
         }
     }
@@ -471,8 +472,8 @@ class ConfigReloadTest {
         Files.writeString(yml, "plugins: {}\n");
 
         Context root = new Context();
-        ConfigReloader reloader = new ConfigReloader(root, yml, 10_000L).start();
-        try {
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 10_000L)) {
+            reloader.start();
             // 首轮加载成功
             assertEquals(1, reloader.generation());
 
@@ -494,8 +495,10 @@ class ConfigReloadTest {
         }
     }
 
-    /** CordisConfigLoader.load 在 resolve 阶段遇到 Error 时，
-     *  已激活插件应被 rollback 并关闭，不残留子 Context 或服务 */
+    /**
+     * CordisConfigLoader.load 在 resolve 阶段遇到 Error 时，
+     * 已激活插件应被 rollback 并关闭，不残留子 Context 或服务
+     */
     @Test
     void loadRollsBackActivatedPluginsOnError() {
         Context root = new Context();
@@ -508,7 +511,9 @@ class ConfigReloadTest {
                 """;
 
         StackOverflowError thrown = assertThrows(StackOverflowError.class,
-                () -> { CordisConfigLoader.load(root, yml); });
+                () -> {
+                    CordisConfigLoader.load(root, yml);
+                });
         assertEquals("boom", thrown.getMessage());
 
         // 已激活的 OkPlugin 应被 rollback：子 Context 被释放，服务不可解析
@@ -520,37 +525,27 @@ class ConfigReloadTest {
 
     /** resolve 时先激活，提供一个服务，然后第二个 plugin 抛 Error */
     public static final class OkPlugin implements Plugin {
-        @Override public String name() { return "ok"; }
-        @Override public void apply(Context ctx) {
+        @Override
+        public String name() {
+            return "ok";
+        }
+
+        @Override
+        public void apply(Context ctx) {
             ctx.provide("ok.service", "ok-value");
         }
     }
 
     /** resolve 时抛 Error */
     public static final class ErrorPlugin implements Plugin {
-        @Override public String name() { return "boom"; }
-        @Override public void apply(Context ctx) {
-            throw new StackOverflowError("boom");
+        @Override
+        public String name() {
+            return "boom";
         }
-    }
 
-    @Test
-    void failedConfigReloadDoesNotLeakScope(@TempDir Path dir) throws Exception {
-        Path yml = dir.resolve("cordis.yml");
-        Files.writeString(yml, """
-                plugins:
-                  bad:
-                    className: com.no.such.Plugin
-                """, StandardCharsets.UTF_8);
-        Context root = new Context();
-        AtomicInteger errors = new AtomicInteger();
-        ConfigReloader reloader = new ConfigReloader(root, yml).onError(t -> errors.incrementAndGet());
-        try {
-            assertFalse(reloader.reloadNow());
-            assertTrue(errors.get() >= 1);
-            assertTrue(root.children().isEmpty(), "加载失败的 scope 必须被 dispose，不得泄漏");
-        } finally {
-            reloader.close();
+        @Override
+        public void apply(Context ctx) {
+            throw new StackOverflowError("boom");
         }
     }
 
@@ -568,6 +563,24 @@ class ConfigReloadTest {
         }
 
         public void apply(Context ctx) {
+        }
+    }
+
+    @Test
+    void failedConfigReloadDoesNotLeakScope(@TempDir Path dir) throws Exception {
+        Path yml = dir.resolve("cordis.yml");
+        Files.writeString(yml, """
+                plugins:
+                  bad:
+                    className: com.no.such.Plugin
+                """, StandardCharsets.UTF_8);
+        Context root = new Context();
+        AtomicInteger errors = new AtomicInteger();
+        try (ConfigReloader reloader = new ConfigReloader(root, yml)) {
+            reloader.onError(t -> errors.incrementAndGet());
+            assertFalse(reloader.reloadNow());
+            assertTrue(errors.get() >= 1);
+            assertTrue(root.children().isEmpty(), "加载失败的 scope 必须被 dispose，不得泄漏");
         }
     }
 
@@ -628,9 +641,8 @@ class ConfigReloadTest {
         Path yml = dir.resolve("cordis.yml");
         Context root = new Context();
         AtomicInteger errors = new AtomicInteger();
-        ConfigReloader reloader = new ConfigReloader(root, yml, 60)
-                .onError(t -> errors.incrementAndGet());
-        try {
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 60)) {
+            reloader.onError(t -> errors.incrementAndGet());
             assertFalse(reloader.reloadNow());
             assertTrue(errors.get() >= 1, "文件缺失也应回调 onError");
             assertEquals(0, reloader.generation());
@@ -649,8 +661,6 @@ class ConfigReloadTest {
             }
             assertEquals(1, reloader.generation());
             assertTrue(reloader.currentResolver().isActivated("recovered"));
-        } finally {
-            reloader.close();
         }
     }
 
@@ -691,17 +701,14 @@ class ConfigReloadTest {
                 """, StandardCharsets.UTF_8);
         Context root = new Context();
         AtomicInteger errors = new AtomicInteger();
-        ConfigReloader reloader = new ConfigReloader(root, yml, 50_000)
-                .onError(t -> errors.incrementAndGet());
-        try {
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 50_000)) {
+            reloader.onError(t -> errors.incrementAndGet());
             assertFalse(reloader.reloadNow(), "回滚失败也必须返回 false 而不是抛出");
             assertEquals(1, errors.get());
             assertNotNull(reloader.lastError());
             assertTrue(reloader.lastError().getMessage().contains("Plugin activation failed"),
                     "原始加载错误不应被回滚失败覆盖: " + reloader.lastError());
             assertTrue(root.children().isEmpty());
-        } finally {
-            reloader.close();
         }
     }
 
@@ -717,9 +724,8 @@ class ConfigReloadTest {
         Files.writeString(yml, config, StandardCharsets.UTF_8);
         Context root = new Context();
         AtomicInteger reloads = new AtomicInteger();
-        ConfigReloader reloader = new ConfigReloader(root, yml, 50_000)
-                .onReload(r -> reloads.incrementAndGet());
-        try {
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 50_000)) {
+            reloader.onReload(r -> reloads.incrementAndGet());
             assertTrue(reloader.reloadNow());
             assertEquals(1, reloads.get());
 
@@ -727,8 +733,6 @@ class ConfigReloadTest {
             assertTrue(reloader.reloadNow());
             assertEquals(2, reloader.generation());
             assertEquals(2, reloads.get());
-        } finally {
-            reloader.close(); // 关闭时回收失败只记录，不向外抛
         }
     }
 
@@ -736,8 +740,8 @@ class ConfigReloadTest {
     void configReloadClosesOldResolver(@TempDir Path dir) throws Exception {
         Path yml = dir.resolve("cordis.yml");
         Files.writeString(yml, """
-plugins: {}
-""", StandardCharsets.UTF_8);
+                plugins: {}
+                """, StandardCharsets.UTF_8);
         Context root = new Context();
         ConfigReloader reloader = new ConfigReloader(root, yml, 50_000);
         Context firstScope;
@@ -747,9 +751,9 @@ plugins: {}
             assertNotNull(firstScope);
             assertEquals(1, listenerCount(firstScope), "新代 resolver 应注册监听");
             Files.writeString(yml, """
-# v2
-plugins: {}
-""", StandardCharsets.UTF_8);
+                    # v2
+                    plugins: {}
+                    """, StandardCharsets.UTF_8);
             assertTrue(reloader.reloadNow());
             assertEquals(0, listenerCount(firstScope), "旧代 resolver 必须注销监听");
             assertEquals(1, listenerCount(reloader.currentScope()), "新代监听应独立存在");
