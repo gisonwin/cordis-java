@@ -88,7 +88,7 @@ cleanup() {
 trap cleanup EXIT
 
 # JMH L1（fork 隔离、置信区间）；独立 java -cp，保证 fork 子进程 classpath 完整
-echo "== 3/5 JMH L1 微基准（fork/预热/Blackhole/99% CI） =="
+echo "== 3/5 JMH L1 微基准（fork/预热/Blackhole/99.9% CI） =="
 if [[ "$LAYER" == "all" || "$LAYER" == "jmh" || "$LAYER" == "l1" ]]; then
   java ${JMH_WARMUP:+-Djmh.warmup=$JMH_WARMUP} ${JMH_MEASURE:+-Djmh.measure=$JMH_MEASURE} \
     ${JMH_FORKS:+-Djmh.forks=$JMH_FORKS} ${JMH_THREADS:+-Djmh.threads=$JMH_THREADS} \

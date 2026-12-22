@@ -103,6 +103,9 @@ public class JmhL1 {
         int measure = Integer.getInteger("jmh.measure", 5);
         int forks = Integer.getInteger("jmh.forks", 2);
         int threads = Integer.getInteger("jmh.threads", 4);
+        if (out.getParent() != null) {
+            Files.createDirectories(out.getParent());
+        }
         Options opts = new OptionsBuilder()
                 .include(JmhL1.class.getSimpleName())
                 .warmupIterations(warmup)
@@ -129,9 +132,6 @@ public class JmhL1 {
                 sb.append(++i < results.size() ? ",\n" : "\n");
             }
             sb.append("  ]\n}\n");
-            if (out.getParent() != null) {
-                Files.createDirectories(out.getParent());
-            }
             Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
             System.out.println("=== JMH L1 报告已写入 " + out + " ===");
         } catch (RunnerException e) {
