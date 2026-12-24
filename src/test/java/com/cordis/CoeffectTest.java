@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CoeffectTest {
 
     @Test
-    void serviceUnavailableCascadesDeactivateDependents() {
+    void unavailableCascadesDependents() {
         Context root = new Context();
         List<String> log = new ArrayList<>();
 
@@ -55,7 +55,7 @@ class CoeffectTest {
     }
 
     @Test
-    void serviceReappearingReactivatesDependents() {
+    void serviceReappearingReactivates() {
         Context root = new Context();
         AtomicInteger cacheActivations = new AtomicInteger();
 

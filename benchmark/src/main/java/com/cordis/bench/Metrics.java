@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.LongAdder;
  * <p>每个压测线程持有独立的 {@link SingleWriterRecorder}（单写者、无锁快路径），
  * 计数器使用 {@link LongAdder}；采样线程与最终快照只做 O(分片数) 的合并。
  * 延迟以纳秒精度落入 HdrHistogram，经分片区间直方图累加得到全程分布，
- * 窗口分位由全部请求计算，不再受固定样本数组截断影响。</p>
+ * 窗口分位与全程分位均由全部请求汇总计算。</p>
  */
 final class Metrics {
 
@@ -82,19 +82,19 @@ final class Metrics {
         shard.recorder.recordValue(ns);
     }
 
-    /** 取出自上次调用以来的所有分片区间直方图并累加进全程分布。 */
+    /** 取出分片区间直方图并累加进全程分布；所有读者串行化。 */
     private Histogram drainAllIntervals() {
-        Histogram interval = new Histogram(HIGHEST_NS, SIGNIFICANT_DIGITS);
-        for (Shard shard : shards) {
-            Histogram part = shard.recorder.getIntervalHistogram();
-            if (part.getTotalCount() > 0) {
-                interval.add(part);
-            }
-        }
         synchronized (mergeLock) {
+            Histogram interval = new Histogram(HIGHEST_NS, SIGNIFICANT_DIGITS);
+            for (Shard shard : shards) {
+                Histogram part = shard.recorder.getIntervalHistogram();
+                if (part.getTotalCount() > 0) {
+                    interval.add(part);
+                }
+            }
             cumulative.add(interval);
+            return interval;
         }
-        return interval;
     }
 
     private Histogram cumulativeCopy() {
@@ -105,13 +105,15 @@ final class Metrics {
 
     /** 取出并重置当前秒窗口，返回该窗口的延迟分位（窗口包含全部请求，不截断）。 */
     WindowSnapshot drainWindow() {
-        long now = System.nanoTime();
-        double windowSec = Math.max(0.001, (now - lastDrainNanos) / 1e9);
-        lastDrainNanos = now;
-        Histogram window = drainAllIntervals();
-        return new WindowSnapshot(window.getTotalCount(), windowSec,
-                percentileMs(window, 0.99), percentileMs(window, 0.999),
-                window.getMaxValue() / 1e6, heapUsedMb());
+        synchronized (mergeLock) {
+            long now = System.nanoTime();
+            double windowSec = Math.max(0.001, (now - lastDrainNanos) / 1e9);
+            lastDrainNanos = now;
+            Histogram window = drainAllIntervals();
+            return new WindowSnapshot(window.getTotalCount(), windowSec,
+                    percentileMs(window, 0.99), percentileMs(window, 0.999),
+                    window.getMaxValue() / 1e6, heapUsedMb());
+        }
     }
 
     /** 导出 HdrHistogram 长尾分位（微秒）。 */
@@ -310,16 +312,25 @@ final class Metrics {
         }
     }
 
-    /** 秒级窗口序列，用于 L3 抖动曲线；序号由追加顺序保证连续。 */
+    /** 秒级窗口序列，用于 L3 抖动曲线；序号按真实时间或上一行递推。 */
     static final class SecondSeries {
         private final List<String> rows = new ArrayList<>();
+        private long lastSec = -1;
 
         synchronized void add(long second, Metrics.WindowSnapshot w, long cumulativeErrors) {
-            rows.add(row(second, w, cumulativeErrors));
+            long sec = Math.max(lastSec + 1, second);
+            lastSec = sec;
+            rows.add(row(sec, w, cumulativeErrors));
         }
 
         synchronized void addNext(Metrics.WindowSnapshot w, long cumulativeErrors) {
-            rows.add(row(rows.size(), w, cumulativeErrors));
+            long sec = lastSec + 1;
+            lastSec = sec;
+            rows.add(row(sec, w, cumulativeErrors));
+        }
+
+        synchronized long lastSecond() {
+            return lastSec;
         }
 
         private static String row(long second, Metrics.WindowSnapshot w, long cumulativeErrors) {

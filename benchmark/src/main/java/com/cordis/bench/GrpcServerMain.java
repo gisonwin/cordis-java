@@ -10,9 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * 独立进程 gRPC Mock 后端，用于「真实跨进程网络压测视角」。
+ * 独立进程 gRPC Mock 后端，用于跨进程网络压测。
  * 将监听端口写入 --port-file 供压测客户端读取；后端只返回固定 RESP 风格的 protobuf 响应，
- * 确保瓶颈落在被测 Java 侧而非后端。
+ * 后端仅返回固定响应，不承担业务逻辑。
  *
  * <pre>
  * java -cp ... com.cordis.bench.GrpcServerMain 0 /tmp/bench-grpc.port

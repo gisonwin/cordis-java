@@ -69,7 +69,7 @@ final class Environment {
         sb.append(',');
     }
 
-    private static String quote(String s) {
+    static String quote(String s) {
         StringBuilder out = new StringBuilder("\"");
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -126,9 +126,10 @@ final class Environment {
         if (!Files.isReadable(file)) {
             return null;
         }
+        var pattern = java.util.regex.Pattern.compile(regex);
         try (var lines = Files.lines(file, StandardCharsets.UTF_8)) {
             for (String line : (Iterable<String>) lines::iterator) {
-                var m = java.util.regex.Pattern.compile(regex).matcher(line);
+                var m = pattern.matcher(line);
                 if (m.find()) {
                     return m.group(1).trim();
                 }

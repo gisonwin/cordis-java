@@ -11,7 +11,7 @@ Cordis 的 Java 实现：负责生命周期管理、依赖解析与上下文传�
 | Plugin | `com.cordis.Plugin` / `PluginResolver` | `inject` 声明依赖，`provides` 声明能力，按依赖图激活与撤销 |
 
 - **时间维**：对环境的修改都注册为可撤销的 effect，`dispose` 时逆序回收。
-- **空间维**：Context 树既支持父服务继承，也支持 `isolate` / `group` 隔离。
+- **空间维**：Context 树支持父服务继承，`isolate` 可阻断向上查找与事件冒泡，`group` 按标签分组选择子作用域。
 
 ## 快速开始
 

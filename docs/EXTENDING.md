@@ -31,8 +31,9 @@ mvn clean install
 | `com.cordis` | `Context`、`Plugin`、`ServicePlugin`、`PluginResolver` | 作用域、服务、事件、插件生命周期 |
 | `com.cordis.effect` | `Effect`、`EffectStack` | 可逆副作用（一般通过 `Context.effect` 间接使用） |
 | `com.cordis.config` | `CordisConfigLoader`、`CordisConfigLoader.ConfigAware`、`ConfigReloader` | YAML 加载与配置热重载 |
-| `com.cordis.proto` | `ProtoService`、`StubFactory`、流式注解 | 服务契约、动态代理 stub |
-| `com.cordis.transport` | `LocalTransport`、`GrpcTransport`、`Transport` | 本地反射调用与真实 gRPC 传输 |
+| `com.cordis.proto` | `ProtoService`、`ProtoServiceKey`、`StubFactory`、`StreamStub`、流式注解 | 服务契约、动态代理 stub |
+| `com.cordis.transport` | `LocalTransport`、`GrpcTransport`、`Transport`、`StreamingTransport` | 本地反射调用与真实 gRPC 传输 |
+| `com.cordis.stream` | `StreamObserver` | transport 无关的流式观察者 |
 | `com.cordis.exception` | `CordisException`、`ServiceNotFoundException`、`CircularDependencyException` | 异常类型 |
 | `com.cordis.dispatch` | `DispatchConfig`、`DispatchExecutor` | 事件分发模式 |
 
@@ -151,7 +152,8 @@ Context root = new Context();
 PluginResolver resolver = CordisConfigLoader.load(root, Path.of("cordis.yml"));
 // 测试推荐将配置放入 src/test/resources/cordis.yml，并用 classpath 加载，避免依赖工作目录
 // PluginResolver resolver = CordisConfigLoader.loadFromClasspath(root, "cordis.yml");
-EchoService service = root.resolve("echo");
+// 对应上方 YAML 中 telemetry 插件提供的服务
+TelemetryService telemetry = root.resolve("telemetryService");
 ```
 
 `load(root, Path)` 的相对路径基于进程当前工作目录（Maven 测试默认是工程根目录）；为保证测试可移植，优先使用 `src/test/resources` + `loadFromClasspath`。
@@ -233,7 +235,7 @@ if (reloader.reloadNow()) {
 ```java
 @BeforeEach
 void allowPackages() {
-    CordisConfigLoader.allowPackages("com.example.trial");
+    CordisConfigLoader.allowPackages("com.example.plugin");
 }
 
 @Test

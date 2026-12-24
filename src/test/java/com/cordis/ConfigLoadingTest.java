@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConfigLoadingTest {
 
     @Test
-    void invalidConfigFailsWithClearCordisException() {
+    void invalidConfigFailsClearly() {
         Context root = new Context();
         assertThrows(com.cordis.exception.CordisException.class,
                 () -> CordisConfigLoader.load(root, "plugins: not-a-map"));
@@ -54,7 +55,7 @@ class ConfigLoadingTest {
             """;
 
     @Test
-    void failedConfigLoadDoesNotLeakResolverOnRoot() {
+    void failedLoadLeaksNoResolver() {
         CountingPlugin.applied.set(0);
         Context root = new Context();
         assertThrows(com.cordis.exception.CordisException.class,
@@ -115,7 +116,7 @@ class ConfigLoadingTest {
     }
 
     @Test
-    void failedConfigLoadRollsBackActivatedPlugins() {
+    void failedLoadRollsBackPlugins() {
         GoodPartialPlugin.alive.set(0);
         Context root = new Context();
         assertThrows(com.cordis.exception.CordisException.class,
@@ -159,5 +160,35 @@ plugins:
         }
         assertThrows(RuntimeException.class,
                 () -> CordisConfigLoader.load(new Context(), yaml.toString()));
+    }
+
+    @Test
+    void whitelistAllowAndDisallow() {
+        String pkg = "com.cordis.testwhitelist";
+        String className = pkg + ".Fake";
+        try {
+            CordisConfigLoader.allowPackages(pkg + ".");
+            assertTrue(CordisConfigLoader.allowedPackages().contains(pkg),
+                    "末尾点号应被归一化，重复放行应幂等");
+            CordisConfigLoader.allowPackages(pkg);
+            assertEquals(1, CordisConfigLoader.allowedPackages().stream()
+                    .filter(pkg::equals).count());
+
+            String yaml = "plugins:\n  p:\n    className: " + className + "\n";
+            CordisException allowed = assertThrows(CordisException.class,
+                    () -> CordisConfigLoader.load(new Context(), yaml));
+            assertTrue(allowed.getMessage().contains("Failed to instantiate"),
+                    "放行后应进入实例化阶段而非被白名单拦截: " + allowed.getMessage());
+
+            CordisConfigLoader.disallowPackages(pkg + ".");
+            assertFalse(CordisConfigLoader.allowedPackages().contains(pkg));
+            CordisException blocked = assertThrows(CordisException.class,
+                    () -> CordisConfigLoader.load(new Context(), yaml));
+            assertTrue(blocked.getMessage().contains("whitelist"), blocked.getMessage());
+            assertThrows(IllegalArgumentException.class,
+                    () -> CordisConfigLoader.disallowPackages(" "));
+        } finally {
+            CordisConfigLoader.disallowPackages(pkg);
+        }
     }
 }

@@ -92,7 +92,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void contextReusesExecutorAndClosesOnDispose() {
+    void contextReusesAndClosesExecutor() {
         Context root = new Context();
         root.onReduce("e", p -> p);
         root.onReduce("e", p -> p);
@@ -108,7 +108,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void disposeFromParallelHandlerDoesNotStall() {
+    void disposeFromHandlerDoesNotStall() {
         Context root = new Context();
         root.onReduce("e", p -> {
             root.dispose();
@@ -140,7 +140,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void concurrentCloseOnlySurfacesCordisException() throws Exception {
+    void concurrentCloseWrapsException() throws Exception {
         for (int round = 0; round < 20; round++) {
             DispatchExecutor executor = new DispatchExecutor(DispatchConfig.small(1, 1, 4));
             Thread closer = new Thread(executor::close);
@@ -166,7 +166,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void shutdownWindowFailsFastInsteadOfWaitingForTimeout() throws Exception {
+    void shutdownWindowFailsFast() throws Exception {
         DispatchExecutor executor = new DispatchExecutor(DispatchConfig.small(1, 1, 1));
         Field poolField = DispatchExecutor.class.getDeclaredField("pool");
         poolField.setAccessible(true);
@@ -186,7 +186,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void saturatedDispatchFailsFastInsteadOfRunningOnCaller() {
+    void saturatedFailsFast() {
         DispatchExecutor executor = new DispatchExecutor(DispatchConfig.small(1, 1, 1));
         CountDownLatch firstStarted = new CountDownLatch(1);
         List<Callable<String>> tasks = List.of(
@@ -222,7 +222,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void workerThreadsIsUnreferencedAfterIdleTermination() throws Exception {
+    void idleWorkersAreReleased() throws Exception {
         DispatchExecutor executor =
                 new DispatchExecutor(new DispatchConfig(1, 2, 1, 1, 2, true, "cordis-dispatch-"));
         try {
@@ -255,7 +255,7 @@ class DispatchPoolTest {
                 Thread.sleep(50);
             }
             assertEquals(1, pool.getPoolSize());
-            assertEquals(1, workers.size(), "已终止线程必须从 workers 中移除，避免无界滞留");
+            assertEquals(1, workers.size(), "worker set retains terminated thread");
         } finally {
             executor.close();
         }
@@ -263,7 +263,7 @@ class DispatchPoolTest {
 
     /** invokeInline（嵌套分发降级路径）必须是 best-effort：一个 task 失败不阻断其余 */
     @Test
-    void invokeInlineRunsAllTasksAndAggregatesFailures() {
+    void inlineRunsAllTasksAndAggregates() {
         DispatchExecutor executor = new DispatchExecutor(DispatchConfig.small(2, 2, 16));
         AtomicInteger executedCount = new AtomicInteger();
         try {
@@ -303,7 +303,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void dispatcherCreationAfterDisposeFailsFast() throws Exception {
+    void dispatcherCreationAfterDispose() throws Exception {
         Context ctx = new Context();
         Method create = Context.class.getDeclaredMethod("dispatcherOrCreate");
         create.setAccessible(true);
@@ -314,7 +314,7 @@ class DispatchPoolTest {
     }
 
     @Test
-    void inlineDispatchErrorDoesNotSkipRemainingTasks() {
+    void inlineDispatchErrorDoesNotSkipTasks() {
         DispatchExecutor executor = new DispatchExecutor();
         AtomicBoolean secondRan = new AtomicBoolean();
         try {
@@ -330,6 +330,27 @@ class DispatchPoolTest {
                 return null;
             }), 5, TimeUnit.SECONDS);
             assertTrue(secondRan.get(), "嵌套分发的 Error 不能跳过后续任务");
+        } finally {
+            executor.close();
+        }
+    }
+
+    /** 并行路径与内联路径一致：Error 原样透传，其余 task 失败作为 suppressed */
+    @Test
+    void parallelDispatchPreservesError() {
+        DispatchExecutor executor = new DispatchExecutor(DispatchConfig.small(2, 2, 8));
+        AtomicBoolean lastRan = new AtomicBoolean();
+        try {
+            AssertionError thrown = assertThrows(AssertionError.class,
+                    () -> executor.invokeAll(List.of(
+                            () -> { throw new IllegalStateException("biz"); },
+                            () -> { throw new AssertionError("fatal"); },
+                            () -> { lastRan.set(true); return "ok"; }
+                    ), 2, TimeUnit.SECONDS));
+            assertEquals("fatal", thrown.getMessage());
+            assertTrue(lastRan.get(), "单个 task 抛 Error 不得阻断其余 task");
+            assertEquals(1, thrown.getSuppressed().length,
+                    "非 Error 失败应聚合为 suppressed");
         } finally {
             executor.close();
         }

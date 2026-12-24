@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class EffectLifecycleTest {
 
     @Test
-    void effectDisposeIsIdempotentUnderConcurrency() throws Exception {
+    void effectDisposeIsConcurrentSafe() throws Exception {
         AtomicInteger undos = new AtomicInteger();
         Effect effect = new Effect("o", "d", () -> undos.incrementAndGet());
         int threads = 8;

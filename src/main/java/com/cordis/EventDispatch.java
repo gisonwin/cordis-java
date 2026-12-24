@@ -2,6 +2,7 @@ package com.cordis;
 
 import com.cordis.dispatch.DispatchExecutor;
 import com.cordis.exception.CordisException;
+import com.cordis.util.Failures;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -11,7 +12,8 @@ import java.util.function.Function;
 
 /**
  * 事件分发模式：serial、parallel、waterfall、bail。
- * 单个 handler 失败不阻断其余 handler，分发结束后将失败按序号聚合为 {@link CordisException}。
+ * 单个 handler 失败不阻断其余 handler，分发结束后将失败按序号聚合为 {@link CordisException}；
+ * 若出现 {@link Error}，则原样透传并优先作为主异常，其余失败作为 suppressed。
  * @author <a href=mailto:gisonwin@qq.com>Gison.Win</a>
  */
 final class EventDispatch {
@@ -87,22 +89,15 @@ final class EventDispatch {
         return result;
     }
 
-    /** 聚合失败：保留首因类型，后续失败作为 suppressed。 */
+    /** 聚合失败：Error 优先作为主异常，其余包装为 CordisException 并作为 suppressed。 */
     private static Throwable accumulate(Throwable first, int index, Throwable failure) {
-        CordisException wrapped = failure instanceof CordisException ce
-                ? new CordisException("Dispatch handler #" + index + " failed",
-                        ce.getCause() != null ? ce.getCause() : ce)
-                : new CordisException("Dispatch handler #" + index + " failed", failure);
-        if (first == null) {
-            // Error 直接穿透；RuntimeException 包装为 CordisException
-            if (failure instanceof Error) {
-                failure.addSuppressed(wrapped);
-                return failure;
-            }
-            return wrapped;
-        }
-        first.addSuppressed(wrapped);
-        return first;
+        Throwable wrapped = failure instanceof Error
+                ? failure
+                : new CordisException("Dispatch handler #" + index + " failed",
+                        failure instanceof CordisException ce && ce.getCause() != null
+                                ? ce.getCause()
+                                : failure);
+        return Failures.merge(first, wrapped);
     }
 
     /** 根据 Throwable 类型重新抛出：RuntimeException/Error 直接抛，受检异常包装 */

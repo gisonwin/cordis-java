@@ -141,7 +141,8 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
         String grpcMethod = methodAliases.getOrDefault(methodName, methodName);
         try {
             Method m = findBlockingMethod(stub.getClass(), grpcMethod, args);
-            return (R) m.invoke(stub, args);
+            return TransportReflect.castResult(m.invoke(stub, args), returnType,
+                    fqn + "." + grpcMethod);
         } catch (InvocationTargetException e) {
             // 与 LocalTransport 一致：stub 抛出的业务异常原样透传
             throw propagate(e, "Grpc invoke failed: " + fqn + "." + grpcMethod);
@@ -150,11 +151,11 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
         }
     }
 
-    /** 精确签名优先，退化到「参数可赋值」+ 最具体候选（与 findStreamMethod 对齐） */
+    /** 精确签名优先，否则按参数可赋值选择最具体重载。 */
     private static Method findBlockingMethod(Class<?> clazz, String name, Object[] args)
             throws NoSuchMethodException {
         try {
-            Method exact = clazz.getMethod(name, paramTypes(args));
+            Method exact = clazz.getMethod(name, TransportReflect.paramTypes(args));
             if (TransportMethods.isObjectMethod(exact)) {
                 throw new NoSuchMethodException(name + " is an Object method");
             }
@@ -162,14 +163,14 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
         } catch (NoSuchMethodException exactMiss) {
             List<Method> matches = new ArrayList<>();
             for (Method m : clazz.getMethods()) {
-                if (m.getName().equals(name) && m.getParameterCount() == paramCount(args)
-                        && !m.isBridge() && !m.isSynthetic() && !TransportMethods.isObjectMethod(m)
-                        && paramsMatch(m, args)) {
+                if (m.getName().equals(name) && !m.isBridge() && !m.isSynthetic()
+                        && !TransportMethods.isObjectMethod(m)
+                        && TransportReflect.paramsMatch(m, args)) {
                     matches.add(m);
                 }
             }
             if (matches.size() > 1) {
-                matches = filterMostSpecific(matches);
+                matches = TransportReflect.filterMostSpecific(matches);
             }
             if (matches.size() == 1) {
                 return matches.get(0);
@@ -239,10 +240,11 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
             @Override
             public void beforeStart(ClientCallStreamObserver<Object> requestStream) {
                 cancelHandle[0] = () -> requestStream.cancel("GrpcTransport closed", null);
+                // 先登记 canceller，再检查 closed
+                cancellers.add(cancelHandle[0]);
                 if (closed) {
+                    cancellers.remove(cancelHandle[0]);
                     cancelHandle[0].run();
-                } else {
-                    cancellers.add(cancelHandle[0]);
                 }
             }
 
@@ -298,32 +300,18 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
         return stub;
     }
 
-    /** 按「方法名 + 参数可赋值」唯一定位生成 stub 的 stream 方法；多候选显式报歧义 */
+    /** 按方法名与参数可赋值定位 stream 方法，多候选报歧义。 */
     private static Method findStreamMethod(Class<?> clazz, String name, Object[] args) {
         List<Method> matches = new ArrayList<>();
         for (Method m : clazz.getMethods()) {
-            if (m.getName().equals(name) && m.getParameterCount() == paramCount(args)
-                    && !m.isBridge() && !m.isSynthetic() && !TransportMethods.isObjectMethod(m)
-                    && paramsMatch(m, args)) {
+            if (m.getName().equals(name) && !m.isBridge() && !m.isSynthetic()
+                    && !TransportMethods.isObjectMethod(m)
+                    && TransportReflect.paramsMatch(m, args)) {
                 matches.add(m);
             }
         }
         if (matches.size() > 1) {
-            List<Method> mostSpecific = new ArrayList<>();
-            for (Method candidate : matches) {
-                boolean dominated = false;
-                for (Method other : matches) {
-                    if (candidate != other && isMoreSpecific(other, candidate)
-                            && !isMoreSpecific(candidate, other)) {
-                        dominated = true;
-                        break;
-                    }
-                }
-                if (!dominated) {
-                    mostSpecific.add(candidate);
-                }
-            }
-            matches = mostSpecific;
+            matches = TransportReflect.filterMostSpecific(matches);
         }
         if (matches.size() == 1) {
             return matches.get(0);
@@ -336,100 +324,7 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
                 + ", candidates=" + matches);
     }
 
-    /** candidate 的每个参数类型都不宽于 other（String 比 CharSequence 更具体） */
-    private static boolean isMoreSpecific(Method candidate, Method other) {
-        Class<?>[] left = candidate.getParameterTypes();
-        Class<?>[] right = other.getParameterTypes();
-        for (int i = 0; i < left.length; i++) {
-            if (!box(right[i]).isAssignableFrom(box(left[i]))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** 多候选中过滤出最具体重载（每个参数类型都不宽于其余候选的那些） */
-    private static List<Method> filterMostSpecific(List<Method> matches) {
-        List<Method> mostSpecific = new ArrayList<>();
-        for (Method candidate : matches) {
-            boolean dominated = false;
-            for (Method other : matches) {
-                if (candidate != other && isMoreSpecific(other, candidate)
-                        && !isMoreSpecific(candidate, other)) {
-                    dominated = true;
-                    break;
-                }
-            }
-            if (!dominated) {
-                mostSpecific.add(candidate);
-            }
-        }
-        return mostSpecific;
-    }
-
-
-
-    private static int paramCount(Object[] args) {
-        return args == null ? 0 : args.length;
-    }
-
-    private static Class<?>[] paramTypes(Object[] args) {
-        if (args == null) {
-            return new Class<?>[0];
-        }
-        Class<?>[] types = new Class<?>[args.length];
-        for (int i = 0; i < args.length; i++) {
-            types[i] = args[i] == null ? Object.class : args[i].getClass();
-        }
-        return types;
-    }
-
-    /** 参数可赋值判定（支持装箱；null 实参视为通配） */
-    private static boolean paramsMatch(Method method, Object[] args) {
-        Class<?>[] params = method.getParameterTypes();
-        for (int i = 0; i < params.length; i++) {
-            if (args[i] == null) {
-                continue;
-            }
-            if (!box(params[i]).isAssignableFrom(box(args[i].getClass()))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static Class<?> box(Class<?> type) {
-        if (!type.isPrimitive()) {
-            return type;
-        }
-        if (type == int.class) {
-            return Integer.class;
-        }
-        if (type == long.class) {
-            return Long.class;
-        }
-        if (type == boolean.class) {
-            return Boolean.class;
-        }
-        if (type == double.class) {
-            return Double.class;
-        }
-        if (type == float.class) {
-            return Float.class;
-        }
-        if (type == short.class) {
-            return Short.class;
-        }
-        if (type == byte.class) {
-            return Byte.class;
-        }
-        if (type == char.class) {
-            return Character.class;
-        }
-        return type;
-    }
-
-    /** 业务异常透传：stub 抛出的运行时异常/错误原样抛出，受检异常包装为 CordisException */
+    /** stub 抛出的运行时异常/错误原样抛出，受检异常包装为 CordisException。 */
     private static RuntimeException propagate(InvocationTargetException e, String message) {
         Throwable cause = e.getCause() == null ? e : e.getCause();
         if (cause instanceof RuntimeException runtime) {

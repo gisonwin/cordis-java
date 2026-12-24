@@ -119,7 +119,7 @@ public final class CordisConfigLoader {
             }
             return resolver.resolve();
         } catch (Throwable failure) {
-            // 失败时回滚已激活插件并注销 resolver；catch Throwable 以覆盖 Error 路径。
+            // 失败时回滚已激活插件并关闭 resolver。
             try {
                 resolver.rollback();
             } catch (Throwable rollbackFailure) {

@@ -1,13 +1,13 @@
 {
   "kind": "jmh-l1",
   "params": {"warmupIterations":3,"measurementIterations":5,"forks":2,"threads":4},
-  "environment": {"timestamp":"2026-12-24T00:24:15.780331746Z","hostname":"gison-ThinkPad","pid":1203932,"jdk":"21.0.5","jvmVendor":"Oracle Corporation","jvmName":"Java HotSpot(TM) 64-Bit Server VM","jvmVersion":"21.0.5+9-LTS-239","jvmArgs":["-Djmh.warmup=3","-Djmh.measure=5","-Djmh.forks=2","-Djmh.threads=4"],"heapInitMb":184,"heapMaxMb":2916,"gcCollectors":["G1 Young Generation","G1 Concurrent GC","G1 Old Generation"],"os":"Linux","osVersion":"7.0.0-44-generic","osArch":"amd64","availableProcessors":4,"cpuModel":"Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz","totalMemoryMb":11657},
+  "environment": {"timestamp":"2026-12-24T13:44:49.751012333Z","hostname":"gison-ThinkPad","pid":1613483,"jdk":"21.0.5","jvmVendor":"Oracle Corporation","jvmName":"Java HotSpot(TM) 64-Bit Server VM","jvmVersion":"21.0.5+9-LTS-239","jvmArgs":["-Djmh.warmup=3","-Djmh.measure=5","-Djmh.forks=2","-Djmh.threads=4"],"heapInitMb":184,"heapMaxMb":2916,"gcCollectors":["G1 Young Generation","G1 Concurrent GC","G1 Old Generation"],"os":"Linux","osVersion":"7.0.0-44-generic","osArch":"amd64","availableProcessors":4,"cpuModel":"Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz","totalMemoryMb":11657},
   "benchmarks": [
-    {"name":"com.cordis.bench.JmhL1.deriveDispose","score":1880307.27,"error":110548.90,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.dispatchSerial","score":14851817.58,"error":2808866.05,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.effectPushRemove","score":9659651.62,"error":453107.15,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.emitNoHandler","score":276899142.68,"error":44357869.60,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.localStubEcho","score":22259391.91,"error":4174875.12,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.resolve","score":311968045.59,"error":62140748.98,"unit":"ops/s","confidence":0.999}
+    {"name":"com.cordis.bench.JmhL1.deriveDispose","score":1869113.08,"error":117545.15,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.dispatchSerial","score":11412024.34,"error":1710260.59,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.effectPushRemove","score":9531599.35,"error":477534.16,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.emitNoHandler","score":265065098.57,"error":45217245.55,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.localStubEcho","score":18760970.83,"error":3991941.45,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.resolve","score":329705847.84,"error":41518568.06,"unit":"ops/s","confidence":0.999}
   ]
 }

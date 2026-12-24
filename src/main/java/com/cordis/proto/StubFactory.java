@@ -67,8 +67,8 @@ public final class StubFactory {
             if (method.isDefault()) {
                 return invokeDefault(proxy, method, args);
             }
-            // 只转发契约声明的方法，避免反射命中 Object 内部方法
-            TransportMethods.requireContractMethod(contract, method.getName());
+            // 只转发契约声明且实参签名匹配的方法，避免反射命中 Object 内部方法或错误重载
+            TransportMethods.requireContractMethod(contract, method.getName(), args);
             // 运行时异常与 CordisException 原样透传
             return transport.invoke(fqn, method.getName(), args, method.getReturnType());
         }

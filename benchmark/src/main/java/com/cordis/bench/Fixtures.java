@@ -47,7 +47,7 @@ final class Fixtures {
         @Override
         public String echo(String payload) {
             if (payload.length() == responseBytes) {
-                // new String(String) 会共享底层数组，这里先转 char[] 再构造，确保真的复制了数据
+                // 先转 char[] 再构造 String，使返回结果真正持有独立拷贝
                 char[] chars = payload.toCharArray();
                 return new String(chars);
             }

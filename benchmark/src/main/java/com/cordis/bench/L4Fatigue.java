@@ -44,6 +44,13 @@ final class L4Fatigue {
         return List.copyOf(VIOLATIONS);
     }
 
+    /** 取出并清空当前违规快照。 */
+    static List<String> takeViolations() {
+        List<String> copy = List.copyOf(VIOLATIONS);
+        VIOLATIONS.clear();
+        return copy;
+    }
+
     static List<L1Baseline.Report> run(BenchOptions opt) {
         List<L1Baseline.Report> reports = new ArrayList<>();
         CordisConfigLoader.allowPackages("com.cordis.bench");
@@ -229,10 +236,10 @@ final class L4Fatigue {
             if (after.listeners > before.listeners) {
                 leaks.add("listeners " + before.listeners + "->" + after.listeners);
             }
-            if (after.locators > before.locators + 1) {
+            if (after.locators > before.locators) {
                 leaks.add("locators " + before.locators + "->" + after.locators);
             }
-            if (after.cordisThreads > before.cordisThreads + 1) {
+            if (after.cordisThreads > before.cordisThreads) {
                 leaks.add("cordis-threads " + before.cordisThreads + "->" + after.cordisThreads);
             }
             if (before.fdCount > 0 && after.fdCount > before.fdCount + 5) {

@@ -3,8 +3,6 @@ package com.cordis.bench;
 import com.cordis.Context;
 import com.cordis.PluginResolver;
 import com.cordis.config.CordisConfigLoader;
-import com.cordis.proto.StubFactory;
-import com.cordis.transport.LocalTransport;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -12,8 +10,8 @@ import java.util.List;
 /**
  * L2：静态插件稳态压测。
  *
- * <p>覆盖插件规模（1/5/20）、payload（64B/10KB）、并发阶梯（找拐点）、
- * 依赖拓扑（线性/菱形）、事件分发模式与配置驱动加载路径。</p>
+ * <p>覆盖插件链长（1 与 20）、payload（64B/10KB）、并发阶梯、依赖拓扑（线性/菱形）、
+ * 事件分发模式与配置驱动加载路径。</p>
  */
 final class L2Steady {
 
@@ -27,19 +25,18 @@ final class L2Steady {
         List<L1Baseline.Report> reports = new ArrayList<>();
         CordisConfigLoader.allowPackages("com.cordis.bench");
 
-        // 2.1 插件规模 × payload 矩阵（固定并发）
-        for (int count : new int[]{1, 5, 20}) {
-            for (int bytes : new int[]{64, 10 * 1024}) {
-                reports.add(measureChain("L2 chain=" + count + " payload=" + bytes + "B",
-                        count, bytes, false, opt.threads, opt.warmupSec, opt.measureSec));
-            }
+        // 插件链长 × payload 矩阵（固定并发）
+        int[][] matrix = {{1, 64}, {20, 64}, {20, 10 * 1024}};
+        for (int[] cell : matrix) {
+            reports.add(measureChain("L2 chain=" + cell[0] + " payload=" + cell[1] + "B",
+                    cell[0], cell[1], false, opt.threads, opt.warmupSec, opt.measureSec));
         }
 
-        // 2.2 菱形依赖（验证多依赖解析与拓扑成本）
+        // 菱形依赖
         reports.add(measureChain("L2 diamond chain=10 payload=64B",
                 10, 64, true, opt.threads, opt.warmupSec, opt.measureSec));
 
-        // 2.3 并发阶梯：每档多轮重复，取均值±标准差找吞吐拐点（吞吐不再上升 / P99 开始飙升）
+        // 并发阶梯：每档多轮重复，门禁按同名中位数聚合
         int[] concurrency = {1, 4, 16, 64, 128};
         double[] qps = new double[concurrency.length];
         Stats[] qpsStats = new Stats[concurrency.length];
@@ -63,7 +60,7 @@ final class L2Steady {
         System.out.println("  >> L2 吞吐拐点并发约 " + kneeThreads
                 + " (peak qps=" + Math.round(peakQps) + ", repeats=" + opt.repeats + ")");
 
-        // 2.4 事件分发模式（4 种，分别成场景）
+        // 事件分发模式
         reports.addAll(dispatchModesSplit(opt));
 
         return reports;
@@ -96,11 +93,9 @@ final class L2Steady {
             PluginResolver resolver = CordisConfigLoader.load(root,
                     Fixtures.chainYaml(count, bytes, diamond));
             try {
-                LocalTransport local = new LocalTransport(root);
-                Fixtures.EchoService stub = new StubFactory(local).stub(Fixtures.EchoService.class);
                 String payload = "x".repeat(bytes);
                 String service = "bench.chain." + (count - 1);
-                // 直接 resolve + 调用，绕开 stub 反射时对照可用 stub.echo
+                // 直接 resolve + 调用，绕开 stub 反射调用开销；L1 已单独覆盖 StubFactory/LocalTransport
                 Harness.Result r = Harness.run(label, threads, warmupSec, measureSec, () -> {
                     Object impl = root.resolve(service);
                     Fixtures.blackhole(((Fixtures.EchoService) impl).echo(payload));

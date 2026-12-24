@@ -8,10 +8,16 @@ import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
+import io.grpc.stub.ClientCallStreamObserver;
+import io.grpc.stub.ClientResponseObserver;
 import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -100,7 +106,7 @@ class GrpcTransportTest {
     }
 
     @Test
-    void stubViaGrpcTransportIsTransparentToCaller() throws Exception {
+    void stubViaGrpcIsTransparent() throws Exception {
         Server server = null;
         ManagedChannel channel = null;
         try {
@@ -197,7 +203,7 @@ class GrpcTransportTest {
     }
 
     @Test
-    void streamReflectionPrefersMostSpecificOverload() {
+    void streamOverloadSelection() {
         MostSpecificStreamStub stub = new MostSpecificStreamStub();
         try (GrpcTransport transport = new GrpcTransport("127.0.0.1:1")) {
             transport.registerAsyncStub("fake.MostSpecific", stub);
@@ -207,7 +213,7 @@ class GrpcTransportTest {
     }
 
     @Test
-    void grpcTransportPropagatesBusinessExceptionLikeLocal() {
+    void grpcPropagatesBusinessException() {
         try (GrpcTransport transport = new GrpcTransport("127.0.0.1:1")) {
             transport.registerStub("fake.Throwing", new ThrowingStub());
             IllegalStateException e = assertThrows(IllegalStateException.class,
@@ -232,7 +238,7 @@ class GrpcTransportTest {
     }
 
     @Test
-    void blockingReflectionPrefersMostSpecificOverload() {
+    void blockingOverloadSelection() {
         MostSpecificBlockingStub stub = new MostSpecificBlockingStub();
         try (GrpcTransport transport = new GrpcTransport("127.0.0.1:1")) {
             transport.registerStub("fake.Blocking", stub);
@@ -240,6 +246,60 @@ class GrpcTransportTest {
                     new Object[]{"hello"}, String.class);
             assertEquals("string", stub.chosen.get());
             assertEquals("ok-string", result);
+        }
+    }
+
+    /** close() 与流 beforeStart() 并发时，流必须被取消且取消句柄不得滞留 */
+    @Test
+    void closeRaceCancelsStream() throws Exception {
+        Method bridge = GrpcTransport.class.getDeclaredMethod("bridge",
+                com.cordis.stream.StreamObserver.class);
+        bridge.setAccessible(true);
+        java.lang.reflect.Field cancellersField = GrpcTransport.class.getDeclaredField("cancellers");
+        cancellersField.setAccessible(true);
+
+        for (int i = 0; i < 20; i++) {
+            ManagedChannel channel = ManagedChannelBuilder.forTarget("127.0.0.1:1")
+                    .usePlaintext().build();
+            GrpcTransport transport = new GrpcTransport("127.0.0.1:1", channel);
+            AtomicInteger cancelled = new AtomicInteger();
+            ClientCallStreamObserver<Object> fakeStream = new ClientCallStreamObserver<>() {
+                public void cancel(String message, Throwable cause) { cancelled.incrementAndGet(); }
+                public boolean isReady() { return false; }
+                public void setOnReadyHandler(Runnable onReadyHandler) { }
+                public void disableAutoInboundFlowControl() { }
+                public void request(int count) { }
+                public void setMessageCompression(boolean enabled) { }
+                public void onNext(Object value) { }
+                public void onError(Throwable t) { }
+                public void onCompleted() { }
+            };
+            com.cordis.stream.StreamObserver<Object> noop = new com.cordis.stream.StreamObserver<>() {
+                public void onNext(Object value) { }
+                public void onError(Throwable t) { }
+                public void onCompleted() { }
+            };
+            @SuppressWarnings("unchecked")
+            ClientResponseObserver<Object, Object> observer =
+                    (ClientResponseObserver<Object, Object>) bridge.invoke(transport, noop);
+
+            CountDownLatch start = new CountDownLatch(1);
+            Thread starter = new Thread(() -> {
+                try { start.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                observer.beforeStart(fakeStream);
+            });
+            Thread closer = new Thread(() -> {
+                try { start.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                transport.close();
+            });
+            starter.start();
+            closer.start();
+            start.countDown();
+            starter.join(5_000);
+            closer.join(10_000);
+            assertTrue(cancelled.get() >= 1, "竞态下流必须被取消");
+            assertTrue(((Set<?>) cancellersField.get(transport)).isEmpty(),
+                    "close 后不得残留取消句柄");
         }
     }
 }

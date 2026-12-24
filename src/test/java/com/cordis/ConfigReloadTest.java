@@ -100,7 +100,7 @@ class ConfigReloadTest {
     }
 
     @Test
-    void reloaderLoadsInitialAndSwapsGenerationOnChange(@TempDir Path dir) throws Exception {
+    void reloadSwapsOnChange(@TempDir Path dir) throws Exception {
         Path yml = dir.resolve("cordis.yml");
         Files.writeString(yml, yaml("gen1"), StandardCharsets.UTF_8);
 
@@ -137,7 +137,7 @@ class ConfigReloadTest {
     }
 
     @Test
-    void forcedReloadIsNoopWhenFingerprintUnchanged(@TempDir Path dir) throws Exception {
+    void reloadNoopOnSameFingerprint(@TempDir Path dir) throws Exception {
         Path yml = dir.resolve("cordis.yml");
         Files.writeString(yml, yaml("x"), StandardCharsets.UTF_8);
         Context root = new Context();
@@ -637,7 +637,7 @@ class ConfigReloadTest {
     }
 
     @Test
-    void reloaderReturnsFalseWhenFileMissingAndRecovers(@TempDir Path dir) throws Exception {
+    void missingFileFailsThenRecovers(@TempDir Path dir) throws Exception {
         Path yml = dir.resolve("cordis.yml");
         Context root = new Context();
         AtomicInteger errors = new AtomicInteger();
@@ -713,7 +713,7 @@ class ConfigReloadTest {
     }
 
     @Test
-    void oldGenerationCleanupFailureStillNotifiesReload(@TempDir Path dir) throws Exception {
+    void cleanupFailureNotifiesError(@TempDir Path dir) throws Exception {
         Path yml = dir.resolve("cordis.yml");
         String config = """
                 plugins:
@@ -764,6 +764,67 @@ class ConfigReloadTest {
             if (last != null) {
                 assertEquals(0, listenerCount(last), "关闭后不得残留 resolver 监听");
             }
+        }
+    }
+
+    @Test
+    void onReloadFailureKeepsLastErrorNull(@TempDir Path dir) throws Exception {
+        Path yml = dir.resolve("cordis.yml");
+        Files.writeString(yml, yaml("gen1"), StandardCharsets.UTF_8);
+        Context root = new Context();
+        AtomicReference<Throwable> callbackError = new AtomicReference<>();
+        try (ConfigReloader reloader = new ConfigReloader(root, yml, 50_000)) {
+            reloader.onError(callbackError::set);
+            reloader.onReload(r -> { throw new IllegalStateException("callback-boom"); });
+
+            assertTrue(reloader.reloadNow());
+            assertNotNull(reloader.currentResolver(), "回调失败不应回滚已成功切换的新代");
+            assertNull(reloader.lastError(), "回调失败不是加载失败，不应写入 lastError");
+            assertTrue(callbackError.get() instanceof IllegalStateException);
+        }
+    }
+
+    /** 旧代回收失败触发 onError，用于模拟 close 与 onReload 交错 */
+    public static class FailingUndoPlugin implements Plugin {
+        static volatile boolean fail;
+
+        @Override
+        public void apply(Context ctx) {
+            ctx.effect("fail-on-dispose", () -> {
+                if (fail) {
+                    throw new IllegalStateException("undo-boom");
+                }
+            });
+        }
+    }
+
+    @Test
+    void onReloadSkippedWhenClosed(@TempDir Path dir) throws Exception {
+        Path yml = dir.resolve("cordis.yml");
+        Files.writeString(yml, """
+                plugins:
+                  undo:
+                    className: com.cordis.ConfigReloadTest$FailingUndoPlugin
+                """, StandardCharsets.UTF_8);
+        FailingUndoPlugin.fail = false;
+        Context root = new Context();
+        ConfigReloader reloader = new ConfigReloader(root, yml, 50_000);
+        AtomicInteger callbacks = new AtomicInteger();
+        reloader.onReload(r -> callbacks.incrementAndGet());
+        try {
+            assertTrue(reloader.reloadNow());
+            assertEquals(1, callbacks.get());
+
+            // 第二次重载将回收旧代：undo 抛错 → onError 中关闭 reloader → onReload 不得再回调
+            FailingUndoPlugin.fail = true;
+            Files.writeString(yml, yaml("gen2"), StandardCharsets.UTF_8);
+            reloader.onError(t -> reloader.close());
+            assertTrue(reloader.reloadNow());
+            assertEquals(1, callbacks.get(), "已关闭的代不应再触发 onReload");
+            assertEquals(0, CounterPlugin.alive.get(), "close 后新代也应被回收");
+        } finally {
+            FailingUndoPlugin.fail = false;
+            reloader.close();
         }
     }
 

@@ -6,7 +6,7 @@
   "p999AbsMs": 0.001,
   "errorRateRise": 0.005,
   "jmhQpsDropPct": 25.0,
-  "enforcePrefixes": ["L1", "L2"],
+  "enforcePrefixes": ["L2"],
   "envBlocking": true,
   "failOnMissing": true
 }

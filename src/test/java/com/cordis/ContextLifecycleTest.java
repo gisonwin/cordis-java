@@ -38,7 +38,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void fireReadyDoesNotRerunHooksAfterFailure() {
+    void fireReadyRunsHooksOnce() {
         Context root = new Context();
         AtomicInteger ok = new AtomicInteger();
         root.onReady(() -> {
@@ -58,7 +58,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void onceFiresOnlyOnceUnderConcurrentEvents() throws Exception {
+    void onceFiresOnceConcurrently() throws Exception {
         Context root = new Context();
         AtomicInteger calls = new AtomicInteger();
         root.once("ping", p -> calls.incrementAndGet());
@@ -87,7 +87,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void unloadedPluginScopeIsDetachedFromParent() {
+    void unloadedScopeDetached() {
         Context root = new Context();
         Plugin p = new Plugin() {
             public String name() {
@@ -154,7 +154,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void failingServiceListenerDoesNotBlockParentNotification() {
+    void failingListenerDoesNotBlockParent() {
         Context root = new Context();
         AtomicInteger parentNotifications = new AtomicInteger();
         root.onServiceChange(new Context.ServiceListener() {
@@ -175,7 +175,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void directPluginFiresReadyForServicePlugin() {
+    void directPluginFiresReady() {
         List<String> log = new ArrayList<>();
         ServicePlugin svc = new ServicePlugin("direct") {
             @Override
@@ -202,7 +202,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void readyHooksDoNotRunAfterContextDisposed() {
+    void readyHooksSkippedWhenDisposed() {
         Context root = new Context();
         AtomicInteger readyCalls = new AtomicInteger();
         Plugin plugin = new Plugin() {
@@ -225,7 +225,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void unloadCancelsPluginActivationInProgress() throws Exception {
+    void unloadCancelsActivation() throws Exception {
         Context root = new Context();
         CountDownLatch applyEntered = new CountDownLatch(1);
         CountDownLatch releaseApply = new CountDownLatch(1);
@@ -311,7 +311,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void emitIsolatesListenerErrorAndContinuesBubbling() {
+    void emitContinuesAfterListenerError() {
         Context root = new Context();
         Context child = root.derive("child");
         AtomicInteger calls = new AtomicInteger();
@@ -326,7 +326,7 @@ class ContextLifecycleTest {
     }
 
     @Test
-    void failingServiceLocatorDoesNotBreakResolveChain() {
+    void failingLocatorDoesNotBreakResolve() {
         Context root = new Context();
         root.useServiceLocator(name -> "svc".equals(name) ? "from-locator" : null);
         root.useServiceLocator(name -> {
@@ -369,6 +369,26 @@ class ContextLifecycleTest {
                 root.dispose();
             }
         }
+    }
+
+    @Test
+    void sameNamePluginKeepsParentEffects() {
+        Context root = new Context();
+        List<String> log = new ArrayList<>();
+        root.effect("root-effect", () -> log.add("root"));
+        Plugin sameName = new Plugin() {
+            public String name() { return root.name(); }
+            public void apply(Context ctx) {
+                ctx.effect("plugin-effect", () -> log.add("plugin"));
+            }
+        };
+        PluginResolver resolver = new PluginResolver(root).register(sameName).resolve();
+        assertTrue(resolver.isActivated("root"));
+
+        root.unload("root");
+        assertEquals(List.of("plugin"), log, "卸载与父 Context 同名的插件不得撤销父 effect");
+        root.dispose();
+        assertEquals(List.of("plugin", "root"), log);
     }
 
     private static int listenerCount(Context root) throws Exception {

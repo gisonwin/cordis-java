@@ -109,7 +109,7 @@ public final class DispatchExecutor implements AutoCloseable {
         }
 
         List<T> results = new ArrayList<>(futures.size());
-        RuntimeException failure = null;
+        Throwable failure = null;
         for (int i = 0; i < futures.size(); i++) {
             FutureTask<T> future = futures.get(i);
             long remaining = deadline - System.nanoTime();
@@ -126,36 +126,28 @@ public final class DispatchExecutor implements AutoCloseable {
                         + timeout + " " + unit, e);
             } catch (ExecutionException e) {
                 results.add(null);
-                if (failure == null) {
-                    failure = new CordisException("Dispatch task #" + i + " failed", e.getCause());
-                } else {
-                    failure.addSuppressed(new CordisException("Dispatch task #" + i + " failed",
-                            e.getCause()));
-                }
+                failure = Failures.merge(failure, wrapTaskFailure(i, e.getCause()));
             } catch (InterruptedException e) {
                 cancelAll(futures);
                 Thread.currentThread().interrupt();
                 throw new CordisException("Dispatch interrupted while collecting results", e);
             }
         }
-        if (failure != null) {
-            throw failure;
-        }
+        Failures.rethrow(failure);
         return results;
     }
 
     /**
      * 当前线程是否为本执行器的 worker。
      *
-     * <p>用于避免「池内线程等待自己」的两类停滞：嵌套分发饥饿、worker 内关闭自身等待终止。</p>
+     * <p>用于识别 worker 内重入：嵌套分发、worker 自身 close。</p>
      */
     public boolean isWorkerThread() {
         return workers.contains(Thread.currentThread());
     }
 
     /**
-     * 在调用线程内串行执行任务（嵌套分发降级路径），保持与并行路径一致的 best-effort 语义：
-     * 单个 task 失败不阻断其余，所有失败聚合后抛出。
+     * 在调用线程内串行执行任务（嵌套分发降级路径）：单个失败不阻断其余，失败聚合后抛出。
      */
     private <T> List<T> invokeInline(List<Callable<T>> tasks) {
         List<T> results = new ArrayList<>(tasks.size());
@@ -164,16 +156,23 @@ public final class DispatchExecutor implements AutoCloseable {
             try {
                 results.add(tasks.get(i).call());
             } catch (Throwable t) {
-                        results.add(null);
-                Throwable wrapped = Failures.normalize(t, "Dispatch task #" + i + " failed");
-                if (!(wrapped instanceof CordisException) && !(wrapped instanceof Error)) {
-                    wrapped = new CordisException("Dispatch task #" + i + " failed", wrapped);
-                }
-                failure = Failures.merge(failure, wrapped);
+                results.add(null);
+                failure = Failures.merge(failure, wrapTaskFailure(i, t));
             }
         }
         Failures.rethrow(failure);
         return results;
+    }
+
+    /** 统一 task 失败包装：Error 原样保留，其余包装为带序号的 CordisException（与分发模式一致）。 */
+    private static Throwable wrapTaskFailure(int index, Throwable failure) {
+        if (failure instanceof Error) {
+            return failure;
+        }
+        Throwable cause = failure instanceof CordisException ce && ce.getCause() != null
+                ? ce.getCause()
+                : failure;
+        return new CordisException("Dispatch task #" + index + " failed", cause);
     }
 
     private static <T> void cancelAll(List<FutureTask<T>> futures) {

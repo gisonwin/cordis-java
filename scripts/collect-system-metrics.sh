@@ -14,12 +14,12 @@ have() { command -v "$1" >/dev/null 2>&1; }
 PIDS=()
 cleanup() {
   local p
-  for p in "${PIDS[@]}"; do
+  for p in ${PIDS[@]+"${PIDS[@]}"}; do
     kill "$p" 2>/dev/null || true
   done
 }
 trap cleanup EXIT
-trap 'cleanup; exit 0' TERM INT
+trap 'exit 0' TERM INT
 
 if have pidstat; then
   # -u: CPU 利用率；-w: 自愿/非自愿上下文切换；-t: 按线程

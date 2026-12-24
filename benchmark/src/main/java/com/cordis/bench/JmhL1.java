@@ -91,9 +91,9 @@ public class JmhL1 {
     }
 
     @Benchmark
-    public void localStubEcho() {
+    public void localStubEcho(Blackhole bh) {
         Fixtures.EchoService svc = root.resolve(Fixtures.FQN);
-        svc.echo(payload);
+        bh.consume(svc.echo(payload));
     }
 
     /** 编程式运行 JMH 并将各基准的 score±error 写成 JSON。 */
@@ -103,9 +103,12 @@ public class JmhL1 {
         int measure = Integer.getInteger("jmh.measure", 5);
         int forks = Integer.getInteger("jmh.forks", 2);
         int threads = Integer.getInteger("jmh.threads", 4);
-        if (out.getParent() != null) {
-            Files.createDirectories(out.getParent());
+        Path parent = out.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
         }
+        String base = out.getFileName().toString().replaceFirst("\\.json$", "");
+        Path raw = out.resolveSibling(base + "-raw.json");
         Options opts = new OptionsBuilder()
                 .include(JmhL1.class.getSimpleName())
                 .warmupIterations(warmup)
@@ -113,7 +116,7 @@ public class JmhL1 {
                 .forks(forks)
                 .threads(threads)
                 .resultFormat(org.openjdk.jmh.results.format.ResultFormatType.JSON)
-                .result(out.getParent().resolve("jmh-l1-raw.json").toString())
+                .result(raw.toString())
                 .build();
         try {
             java.util.Collection<RunResult> results = new Runner(opts).run();
@@ -131,8 +134,9 @@ public class JmhL1 {
                 String unit = primary.getScoreUnit();
                 String errJson = Double.isFinite(error) ? String.format(java.util.Locale.ROOT, "%.2f", error) : "null";
                 sb.append(String.format(java.util.Locale.ROOT,
-                        "    {\"name\":\"%s\",\"score\":%.2f,\"error\":%s,\"unit\":\"%s\",\"confidence\":0.999}",
-                        rr.getParams().getBenchmark(), score, errJson, unit));
+                        "    {\"name\":%s,\"score\":%.2f,\"error\":%s,\"unit\":%s,\"confidence\":0.999}",
+                        Environment.quote(rr.getParams().getBenchmark()), score, errJson,
+                        Environment.quote(unit)));
                 sb.append(++i < results.size() ? ",\n" : "\n");
             }
             sb.append("  ]\n}\n");

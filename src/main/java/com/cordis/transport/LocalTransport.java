@@ -29,7 +29,8 @@ public final class LocalTransport implements Transport {
         try {
             Method method = findMethod(service.getClass(), methodName, args);
             Object result = method.invoke(service, prepareArgs(method, args));
-            return (R) result;
+            return TransportReflect.castResult(result, returnType,
+                    fqn + "." + methodName);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             // Error 与运行时业务异常原样透传
@@ -48,7 +49,7 @@ public final class LocalTransport implements Transport {
     /** 精确签名优先，否则按可赋值类型选择最具体候选，支持 varargs。 */
     private Method findMethod(Class<?> clazz, String name, Object[] args) throws NoSuchMethodException {
         try {
-            Method exact = clazz.getMethod(name, paramTypes(args));
+            Method exact = clazz.getMethod(name, TransportReflect.paramTypes(args));
             if (TransportMethods.isObjectMethod(exact)) {
                 throw new NoSuchMethodException(name + " is an Object method");
             }
@@ -65,7 +66,7 @@ public final class LocalTransport implements Transport {
                 }
             }
             if (matches.size() > 1) {
-                matches = filterMostSpecific(matches);
+                matches = TransportReflect.filterMostSpecific(matches);
             }
             if (matches.size() == 1) {
                 return accessible(matches.get(0));
@@ -83,7 +84,7 @@ public final class LocalTransport implements Transport {
         if (method.isVarArgs()) {
             return matchesVarArgs(method.getParameterTypes(), args, actual);
         }
-        return method.getParameterCount() == actual && paramsMatch(method.getParameterTypes(), args);
+        return method.getParameterCount() == actual && TransportReflect.paramsMatch(method, args);
     }
 
     private static boolean matchesVarArgs(Class<?>[] params, Object[] args, int actual) {
@@ -92,29 +93,15 @@ public final class LocalTransport implements Transport {
             return false;
         }
         for (int i = 0; i < fixed; i++) {
-            if (args[i] != null && !box(params[i]).isAssignableFrom(box(args[i].getClass()))) {
+            if (args[i] != null
+                    && !TransportReflect.box(params[i]).isAssignableFrom(
+                            TransportReflect.box(args[i].getClass()))) {
                 return false;
             }
         }
-        Class<?> component = params[fixed].getComponentType();
+        Class<?> component = TransportReflect.box(params[fixed].getComponentType());
         for (int i = fixed; i < actual; i++) {
-            if (args[i] != null && !box(component).isAssignableFrom(box(args[i].getClass()))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** 参数可赋值判定（支持装箱；null 实参视为通配，不对真实 Object 实参放宽） */
-    private static boolean paramsMatch(Class<?>[] params, Object[] args) {
-        if (params.length != (args == null ? 0 : args.length)) {
-            return false;
-        }
-        for (int i = 0; i < params.length; i++) {
-            if (args[i] == null) {
-                continue;
-            }
-            if (!box(params[i]).isAssignableFrom(box(args[i].getClass()))) {
+            if (args[i] != null && !component.isAssignableFrom(TransportReflect.box(args[i].getClass()))) {
                 return false;
             }
         }
@@ -145,85 +132,19 @@ public final class LocalTransport implements Transport {
         return packed;
     }
 
-    private static Class<?>[] paramTypes(Object[] args) {
-        if (args == null) {
-            return new Class<?>[0];
-        }
-        Class<?>[] types = new Class<?>[args.length];
-        for (int i = 0; i < args.length; i++) {
-            types[i] = args[i] == null ? Object.class : args[i].getClass();
-        }
-        return types;
-    }
-
-    /** 兼容非 public 实现类：尝试放开公开方法访问，无法访问时抛出 CordisException */
+    /** 兼容非 public 实现类：尝试放开公开方法访问，无法访问时统一抛 CordisException */
     private static Method accessible(Method method) {
-        if (!method.trySetAccessible()) {
+        boolean accessible;
+        try {
+            accessible = method.trySetAccessible();
+        } catch (RuntimeException e) {
+            // 例如模块化下的 InaccessibleObjectException
+            throw new CordisException("Cannot access service method: " + method, e);
+        }
+        if (!accessible) {
             throw new CordisException("Cannot access service method: " + method);
         }
         return method;
-    }
-
-    /** 候选方法是否比另一个更具体：每个参数类型都不宽于对方 */
-    private static boolean isMoreSpecific(Method candidate, Method other) {
-        Class<?>[] left = candidate.getParameterTypes();
-        Class<?>[] right = other.getParameterTypes();
-        for (int i = 0; i < left.length; i++) {
-            if (!box(right[i]).isAssignableFrom(box(left[i]))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** 多候选中过滤出最具体重载（被其余候选严格支配的淘汰） */
-    private static List<Method> filterMostSpecific(List<Method> matches) {
-        List<Method> mostSpecific = new ArrayList<>();
-        for (Method candidate : matches) {
-            boolean dominated = false;
-            for (Method other : matches) {
-                if (candidate != other && isMoreSpecific(other, candidate)
-                        && !isMoreSpecific(candidate, other)) {
-                    dominated = true;
-                    break;
-                }
-            }
-            if (!dominated) {
-                mostSpecific.add(candidate);
-            }
-        }
-        return mostSpecific;
-    }
-
-    private static Class<?> box(Class<?> type) {
-        if (!type.isPrimitive()) {
-            return type;
-        }
-        if (type == int.class) {
-            return Integer.class;
-        }
-        if (type == long.class) {
-            return Long.class;
-        }
-        if (type == boolean.class) {
-            return Boolean.class;
-        }
-        if (type == double.class) {
-            return Double.class;
-        }
-        if (type == float.class) {
-            return Float.class;
-        }
-        if (type == short.class) {
-            return Short.class;
-        }
-        if (type == byte.class) {
-            return Byte.class;
-        }
-        if (type == char.class) {
-            return Character.class;
-        }
-        return type;
     }
 
     @Override

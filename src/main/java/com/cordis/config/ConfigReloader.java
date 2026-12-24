@@ -125,7 +125,7 @@ public final class ConfigReloader implements AutoCloseable {
      */
     public boolean reloadNow() {
         checkOpen();
-        PluginResolver toNotify;
+        Generation toNotify;
         synchronized (reloadLock) {
             checkOpen();
             ConfigSnapshot snapshot;
@@ -162,6 +162,20 @@ public final class ConfigReloader implements AutoCloseable {
                 recordFailure(t);
                 return false;
             }
+            // 加载期间可能发生重入 close()（例如插件 apply 内关闭），此时不得再发布新代
+            if (closed.get()) {
+                try {
+                    next.resolver().close();
+                } catch (Throwable rollback) {
+                    recordError(rollback);
+                }
+                try {
+                    next.scope().dispose();
+                } catch (Throwable rollback) {
+                    recordError(rollback);
+                }
+                return false;
+            }
             // 成功后切换引用并推进代际号
             generationNo.set(candidateGen);
             current.set(next);
@@ -181,13 +195,16 @@ public final class ConfigReloader implements AutoCloseable {
                     recordError(t);
                 }
             }
-            toNotify = next.resolver();
+            toNotify = next;
         }
-        // onReload 在锁外执行，避免阻塞后续重载与 close()
-        try {
-            onReload.accept(toNotify);
-        } catch (Throwable t) {
-            recordError(t);
+        // onReload 在锁外执行；仅当该代仍为当前代且 reloader 未关闭时回调
+        if (!closed.get() && current.get() == toNotify) {
+            try {
+                onReload.accept(toNotify.resolver());
+            } catch (Throwable t) {
+                // 回调失败不等于加载失败：只上报 onError，不污染 lastError
+                notifyError(t);
+            }
         }
         return true;
     }
@@ -213,6 +230,10 @@ public final class ConfigReloader implements AutoCloseable {
 
     private void recordError(Throwable t) {
         lastError.set(t);
+        notifyError(t);
+    }
+
+    private void notifyError(Throwable t) {
         try {
             onError.accept(t);
         } catch (Throwable ignored) {

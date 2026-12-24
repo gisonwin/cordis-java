@@ -56,8 +56,8 @@ public final class StreamStub {
         if (method.isDefault()) {
             return invokeDefault(proxy, method, args);
         }
-        TransportMethods.requireContractMethod(contract, method.getName());
         Object[] a = args == null ? new Object[0] : args;
+        TransportMethods.requireContractMethod(contract, method.getName(), a);
         String grpcMethod = method.getName();
         if (method.isAnnotationPresent(ServerStreaming.class)) {
             requireArgs(a, 2, "server streaming expects (request, StreamObserver)");

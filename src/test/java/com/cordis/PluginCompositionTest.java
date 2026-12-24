@@ -170,7 +170,7 @@ class PluginCompositionTest {
     }
 
     @Test
-    void localTransportPrefersMostSpecificOverload() {
+    void localOverloadSelection() {
         Context root = new Context();
         OverloadedService svc = new OverloadedService();
         root.provide("test.Overloaded", svc);

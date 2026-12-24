@@ -21,3 +21,7 @@ jobs:
           cache: maven
       - name: Verify kernel, examples and template
         run: ./scripts/verify-examples.sh
+      - name: Run benchmark module tests
+        run: ./mvnw -B -f benchmark/pom.xml test
+      - name: Run benchmark tooling tests
+        run: python3 scripts/test-benchmark-tools.py

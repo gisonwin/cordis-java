@@ -107,7 +107,7 @@ class TransportContractTest {
     }
 
     @Test
-    void localTransportInvokesPackagePrivateImplementation() {
+    void localTransportInvokesPackagePrivate() {
         Context root = new Context();
         root.provide("pkg", new PackagePrivateImpl());
         assertEquals("P:x", new LocalTransport(root)
@@ -161,7 +161,7 @@ class TransportContractTest {
     }
 
     @Test
-    void localTransportDoesNotTreatObjectArgumentAsNullWildcard() {
+    void objectArgNotTreatedAsNullWildcard() {
         Context root = new Context();
         root.provide("obj", new ObjectArgImpl());
         LocalTransport transport = new LocalTransport(root);
@@ -174,7 +174,7 @@ class TransportContractTest {
     }
 
     @Test
-    void localTransportSupportsSingleVarargElement() {
+    void localTransportSingleVararg() {
         Context root = new Context();
         root.provide("varargs", new VarargsImpl());
         LocalTransport transport = new LocalTransport(root);
@@ -203,7 +203,7 @@ class TransportContractTest {
     }
 
     @Test
-    void stubInvokesInterfaceDefaultMethodLocally() {
+    void stubInvokesDefaultMethodLocally() {
         Context root = new Context();
         root.provide("audit.DefaultMethodService", new DefaultMethodServiceImpl());
         DefaultMethodService stub =
@@ -221,7 +221,7 @@ class TransportContractTest {
     }
 
     @Test
-    void localTransportPreservesExplicitNullVarargsArray() {
+    void localTransportExplicitNullVarargs() {
         Context root = new Context();
         root.provide("nullable-varargs", new NullableVarargsImpl());
         LocalTransport transport = new LocalTransport(root);
@@ -269,5 +269,22 @@ class TransportContractTest {
                 () -> transport.invoke("svc", "wait", new Object[0], void.class));
         assertThrows(CordisException.class,
                 () -> transport.invoke("svc", "getClass", new Object[0], Class.class));
+    }
+
+    @Test
+    void transportsValidateReturnType() {
+        Context root = new Context();
+        root.provide("typed", new OverloadedImpl());
+        CordisException local = assertThrows(CordisException.class,
+                () -> new LocalTransport(root).invoke("typed", "echo", new Object[]{"abc"}, Integer.class));
+        assertTrue(local.getMessage().contains("Return type mismatch"), local.getMessage());
+
+        try (com.cordis.transport.GrpcTransport grpc =
+                     new com.cordis.transport.GrpcTransport("127.0.0.1:1")) {
+            grpc.registerStub("typed", new DeadlineStub());
+            CordisException remote = assertThrows(CordisException.class,
+                    () -> grpc.invoke("typed", "echo", new Object[]{"ok"}, Integer.class));
+            assertTrue(remote.getMessage().contains("Return type mismatch"), remote.getMessage());
+        }
     }
 }

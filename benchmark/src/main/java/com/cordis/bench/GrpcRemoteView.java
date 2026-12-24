@@ -19,11 +19,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 真实跨进程网络压测视角（对外发布级补充）。
+ * 跨进程 gRPC 压测视角。
  *
  * <p>被测 Java 侧通过 {@link GrpcTransport} 连到独立进程的 gRPC 后端（TCP 回环/跨机），
  * 同时周期性触发 ConfigReloader 代际切换，量化真实网络栈下的吞吐与热插拔抖动。
- * 稳态测量前先预热 2 秒，减少首个场景冷启动带来的偏差。</p>
+ * 稳态测量前先预热 2 秒。</p>
  */
 final class GrpcRemoteView {
 
@@ -63,7 +63,7 @@ final class GrpcRemoteView {
             AtomicBoolean running = new AtomicBoolean(true);
             AtomicLong gen = new AtomicLong();
             AtomicLong startNs = new AtomicLong();
-            List<String> swaps = new ArrayList<>();
+            List<String> swaps = new java.util.concurrent.CopyOnWriteArrayList<>();
             Metrics.SecondSeries series = new Metrics.SecondSeries();
             CountDownLatch swapStart = new CountDownLatch(1);
             try (ConfigReloader reloader = new ConfigReloader(root, yml, 10_000L)) {
@@ -115,26 +115,16 @@ final class GrpcRemoteView {
                         Fixtures.blackhole(resp);
                     }, series::add, swapStart::countDown);
                     r.snapshot.print(label);
-                    running.set(false);
-                    swapper.interrupt();
-                    try {
-                        swapper.join(3_000);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
+                    stopSwapper(swapper, running);
                     reports.add(new L1Baseline.Report(label, r.snapshot,
                             "{\"seconds\":" + series.toJson() + ",\"swaps\":[" + String.join(",", swaps) + "]}"));
                 } finally {
-                    running.set(false);
-                    swapper.interrupt();
-                    try {
-                        swapper.join(3_000);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                    Files.deleteIfExists(yml);
-                    Files.deleteIfExists(dir);
+                    stopSwapper(swapper, running);
                 }
+            } finally {
+                // try-with-resources 先关闭 ConfigReloader，再清理临时配置目录
+                Files.deleteIfExists(yml);
+                Files.deleteIfExists(dir);
             }
         } catch (Exception e) {
             throw new IllegalStateException("remote gRPC view failed", e);
@@ -142,6 +132,22 @@ final class GrpcRemoteView {
             channel.shutdownNow();
         }
         return reports;
+    }
+
+    private static void stopSwapper(Thread swapper, AtomicBoolean running) {
+        running.set(false);
+        if (!swapper.isAlive()) {
+            return;
+        }
+        swapper.interrupt();
+        try {
+            swapper.join(3_000);
+            if (swapper.isAlive()) {
+                System.err.println("  [WARN] 切换线程 " + swapper.getName() + " 未在 3s 内退出");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void prewarm(GrpcTransport transport, DemoProto.QueryRequest req, long millis) {

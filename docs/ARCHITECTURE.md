@@ -4,7 +4,7 @@
 |---|---|
 | 版本 | 0.3.0 |
 | JDK | OpenJDK 21 |
-| 依赖 | protobuf-java 4.37.1、grpc-netty-shaded / grpc-protobuf / grpc-stub 1.86.0、snakeyaml 2.7、JUnit 5.14.5（test） |
+| 依赖 | protobuf-java / protobuf-java-util 4.37.1、grpc-netty-shaded / grpc-protobuf / grpc-stub 1.86.0、snakeyaml 2.7、javax.annotation-api 1.3.2、JUnit 5.14.5（test） |
 | 原则 | 轻量插件内核：只负责生命周期管理、依赖解析与上下文传播 |
 
 ## 1. 设计模型
@@ -47,7 +47,7 @@ Cordis 的设计围绕两个维度展开：
 
 - 服务表使用 `ConcurrentHashMap`，写入在 Context 锁内完成，解析路径无锁读取；
 - 同一服务重复 `provide` 会替换旧注册并释放旧 effect，同实例重复提供不会删除服务；
-- 服务可用/不可用通知沿父链冒泡，单个监听器异常不阻断其余监听器；
+- 服务可用/不可用通知沿父链冒泡，单监听器异常不阻断其余；通知在锁外发出，并发变更下可能交错，监听器需以实际可解析性为准；
 - `readyHooks` 由 `PluginResolver` 在依赖满足后触发一次，Context 已失效时不再执行；
 - `dispose` 对子 Context 与自身 effect 分别尝试回收，失败聚合后抛出。
 
@@ -55,7 +55,8 @@ Cordis 的设计围绕两个维度展开：
 
 - `Effect`：`owner + description + undo`，`dispose()` 幂等且并发安全；
 - `EffectStack`：`disposeAll()` 按 LIFO 撤销全部；`disposeOwner(owner)` 只撤销目标 owner，其余 effect 保持原相对顺序；
-- undo 在锁外执行，避免回调重入死锁；单个 undo 失败不阻断其余 effect 回收。
+- 插件注册 effect 使用 `"plugin:" + 插件名` 作为 owner；
+- undo 在锁外执行；单条失败不影响其余回收。
 
 ### 3.3 PluginResolver（`com.cordis.PluginResolver`）
 
@@ -84,7 +85,7 @@ Resolver 在根作用域安装服务定位器，把已激活且声明 `provides`
 | 类/能力 | 说明 |
 |---|---|
 | `ProtoService` / `ProtoServiceKey` | 服务注解与 FQN 服务键（如 `cordis.demo.v1.DeviceService`） |
-| `StubFactory` | JDK 动态代理，把接口调用转发到 `Transport.invoke(FQN, method, args)`；支持接口 default 方法本地执行 |
+| `StubFactory` | JDK 动态代理，把接口调用转发到 `Transport.invoke(FQN, method, args, returnType)`；支持接口 default 方法本地执行 |
 | `Transport` | `LocalTransport` 反射直调；`GrpcTransport` 使用真实 gRPC 运行时 |
 | `onTyped/emitTyped` | 按事件名与声明类型过滤，父类型监听器可接收子类型消息 |
 
@@ -122,7 +123,7 @@ plugins:
 ### 3.8 gRPC 运行时与 streaming
 
 - `protobuf-maven-plugin` 从 `src/main/proto/cordis/demo.proto` 生成 `DemoProto` 消息类与 `DeviceServiceGrpc` 服务类；
-- `GrpcTransport` 实现 `StreamingTransport`：持有 `ManagedChannel`，同时支持 unary 与流式调用，默认启用 TLS 与 30s deadline，明文连接须显式使用 `GrpcTransport.plaintext(...)`；
+- `GrpcTransport` 支持 unary 与 streaming，默认 TLS 与 30s deadline，明文需显式使用 `GrpcTransport.plaintext(...)`；
 - 契约接口方法使用 `@ServerStreaming` / `@ClientStreaming` / `@BidiStreaming` 标注，`StreamStub` 按注解路由到对应流模式；
 - 流数据通过 `com.cordis.stream.StreamObserver<T>` 传递，由 `GrpcTransport` 桥接到 gRPC stub；
 - `close()` 关闭 channel 并取消活跃流。
@@ -138,14 +139,14 @@ plugins:
 | `dispatchWaterfall(event, initial)` | 上一 handler 结果作为下一 handler 输入，返回最终结果 |
 | `dispatchBail(event, payload)` | 第一个非 null 结果即短路返回 |
 
-`DispatchExecutor` 使用有界队列与命名 daemon 线程，每个 Context 懒加载并在 dispose 时关闭。队列饱和或执行器已关闭时快速失败并包装为 `CordisException`；worker 内调用 `close()` 不等待自身，嵌套 `invokeAll()` 内联串行执行，避免线程饥饿；serial/waterfall/bail 与 parallel 对 handler 失败进行隔离并聚合上报。
+`DispatchExecutor` 使用有界线程池与队列，按 Context 懒加载并在 dispose 时关闭；队列饱和或已关闭时快速失败并抛 `CordisException`；worker 内调用 `close()` 不等待自身，嵌套 `invokeAll()` 内联执行；四种分发模式均隔离并聚合 handler 失败。
 
 ### 3.10 配置热重载
 
 - `ConfigReloader` 轮询配置文件内容的 SHA-256 指纹（取前 64 位），指纹与内容来自同一次读取；
-- 文件变化时在独立的新代 Context 中完整加载配置，成功后原子切换引用并 dispose 旧代 Context，同时关闭旧代 Resolver；
-- 新代加载失败时保留旧代，记录 `lastError` 并回调 `onError`；
-- 加载失败按指数退避（上限 30s），避免坏配置按轮询周期反复重建；
+- 文件变化时在新代 Context 完整加载，成功后原子切换并回收旧代 Context 与 Resolver；
+- 新代失败时保留旧代，记录 `lastError` 并回调 `onError`；
+- 加载失败按指数退避（上限 30s）；
 - 显式 `close()` 或 root Context dispose 时自动关闭。
 
 ## 4. 并发模型
@@ -158,7 +159,7 @@ plugins:
 | `PluginResolver` | `ReentrantLock` 保护插件状态；服务快照 `volatile`，定位解析无锁读 |
 | `DispatchExecutor` | 有界线程池 + 有界队列，关闭与提交竞争统一抛 `CordisException` |
 
-锁顺序约定为 Context 锁 → EffectStack 锁（单向）。`effect/on/onReduce/onTyped/once/plugin` 的存活检查与入栈在 Context 锁内完成，避免与 `dispose` 交错；`isolate/group` 标记在父锁内随构造发布。
+锁顺序：Context 锁 → EffectStack 锁。`effect/on/onReduce/onTyped/once/plugin` 的存活检查与入栈在 Context 锁内完成；`isolate/group` 标记在父锁内发布。
 
 ## 5. 插件生命周期示例
 
@@ -185,7 +186,6 @@ onUnavailable → 级联撤销依赖插件 → dispose 子树 → LIFO 撤销 ef
 - ServiceListener 随 Context 回收，显式关闭由 Resolver `close()` 负责；
 - gRPC 不提供连接池、重试或断路器，需要时由上层包装；
 - 服务解析结果在并发撤销与服务重建时可能随时失效，调用方应按短生命周期使用；
-- `Context.effect/on/provide` 的 owner 为 Context 名称，插件名与父 Context 同名时按 owner 撤销会连带清理父 Context 的注册；
 - 未声明 `provides` 的插件私有服务不会暴露给 Resolver 定位器。
 
 ## 7. 构建与测试
@@ -195,7 +195,7 @@ mvn test
 mvn clean package
 ```
 
-测试共 139 个用例，按模块分布：
+测试共 152 个用例，按模块分布：
 
 | 测试类 | 覆盖范围 |
 |---|---|

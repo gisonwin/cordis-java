@@ -66,7 +66,7 @@ def plot_l1(scenarios: list[dict], out_dir: Path) -> None:
     ax.set_xticks(list(xs))
     ax.set_xticklabels(labels, rotation=30, ha="right")
     ax.set_ylabel("吞吐 QPS（对数轴）")
-    ax.set_title("L1 零插件基线 · 各原语吞吐")
+    ax.set_title("L1 Harness · 场景吞吐")
     ax.grid(True, alpha=0.3)
     fig.tight_layout()
     _save(fig, out_dir, "l1_baseline_qps.png")
@@ -79,7 +79,7 @@ def plot_l1(scenarios: list[dict], out_dir: Path) -> None:
     ax.set_xticks(list(xs))
     ax.set_xticklabels(labels, rotation=30, ha="right")
     ax.set_ylabel("延迟 ms（对数轴）")
-    ax.set_title("L1 零插件基线 · 延迟分位曲线")
+    ax.set_title("L1 Harness · 延迟分位曲线")
     ax.legend()
     ax.grid(True, alpha=0.3)
     fig.tight_layout()
@@ -120,11 +120,17 @@ def plot_l2(scenarios: list[dict], out_dir: Path) -> None:
         payloads = sorted({s["label"].split("payload=")[1] for s in matrix})
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
         for p_idx, payload in enumerate(payloads):
-            pts = [next((s["metrics"] for s in matrix
-                         if f"chain={n} " in s["label"] and f"payload={payload}" in s["label"]), None)
-                   for n in sizes]
-            ax1.plot(sizes, [x["qps"] for x in pts], marker="o", color=COLORS[p_idx], label=payload)
-            ax2.plot(sizes, [x["p99Ms"] for x in pts], marker="o", color=COLORS[p_idx], label=payload)
+            points = []
+            for n in sizes:
+                m = next((s["metrics"] for s in matrix
+                          if f"chain={n} " in s["label"] and f"payload={payload}" in s["label"]), None)
+                if m is not None:
+                    points.append((n, m))
+            if not points:
+                continue
+            xs = [n for n, _ in points]
+            ax1.plot(xs, [m["qps"] for _, m in points], marker="o", color=COLORS[p_idx], label=payload)
+            ax2.plot(xs, [m["p99Ms"] for _, m in points], marker="o", color=COLORS[p_idx], label=payload)
         ax1.set_xlabel("插件链长度")
         ax1.set_ylabel("吞吐 QPS")
         ax1.set_title("L2 插件规模 · 吞吐")
@@ -281,6 +287,7 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     report = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "docs/evidence/benchmark/report.json"
     out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else report.parent
+    jmh_report = Path(sys.argv[3]) if len(sys.argv) > 3 else out_dir / "jmh-l1.json"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     data = json.loads(report.read_text(encoding="utf-8"))
@@ -291,7 +298,7 @@ def main() -> None:
     plot_l3(scenarios, out_dir)
     plot_l4(scenarios, out_dir)
     plot_remote(scenarios, out_dir)
-    plot_jmh(out_dir / "jmh-l1.json", out_dir)
+    plot_jmh(jmh_report, out_dir)
 
 
 if __name__ == "__main__":

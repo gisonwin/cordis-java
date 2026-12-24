@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PluginLifecycleTest {
 
     @Test
-    void dependentActivatesWhenProviderAppearsDynamically() {
+    void dependentActivatesOnProvider() {
         Context root = new Context();
         Plugin provider = new Plugin() {
             public String name() {
@@ -67,7 +67,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void childScopeWithdrawDoesNotDeactivateRootDependency() {
+    void childWithdrawKeepsRootDependency() {
         Context root = new Context();
         Plugin consumer = new Plugin() {
             public String name() {
@@ -136,7 +136,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void readyFailureRollsBackPluginAndIsolatesOthers() {
+    void readyFailureRollsBackAndIsolates() {
         Context root = new Context();
         List<String> applied = new ArrayList<>();
         Plugin bad = new Plugin() {
@@ -183,7 +183,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void dependentPluginResolvesProviderServiceAtRuntime() {
+    void dependentResolvesProviderAtRuntime() {
         Context root = new Context();
         List<String> seen = new ArrayList<>();
         Plugin db = new Plugin() {
@@ -253,7 +253,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void repeatedActivationDoesNotLeakPluginEffects() {
+    void repeatedActivationLeaksNoEffects() {
         Context root = new Context();
         Plugin p = new Plugin() {
             public String name() {
@@ -287,7 +287,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void readyRollbackFailureDoesNotHideOriginalStartFailure() {
+    void readyRollbackKeepsStartFailure() {
         Context root = new Context();
         Plugin bad = new Plugin() {
             public String name() {
@@ -319,6 +319,40 @@ class PluginLifecycleTest {
         assertTrue(readyFailure.getSuppressed().length > 0,
                 "回滚失败应作为 suppressed 保留，而不是顶替原始启动失败");
         assertFalse(resolver.isActivated("bad"));
+    }
+
+    /** apply 失败保留 "Failed to apply plugin" 语义 */
+    @Test
+    void applyFailureKeepsApplyMessage() {
+        Context root = new Context();
+        Plugin bad = new Plugin() {
+            public String name() {
+                return "apply-bad";
+            }
+
+            public List<String> provides() {
+                return List.of("badSvc");
+            }
+
+            public void apply(Context ctx) {
+                ctx.provide("badSvc", "B");
+                throw new IllegalStateException("apply failed");
+            }
+        };
+        PluginResolver resolver = new PluginResolver(root).register(bad);
+
+        com.cordis.exception.CordisException aggregated =
+                assertThrows(com.cordis.exception.CordisException.class, resolver::resolve);
+        com.cordis.exception.CordisException applyFailure =
+                (com.cordis.exception.CordisException) aggregated.getCause();
+        assertTrue(applyFailure.getMessage().contains("Failed to apply plugin"),
+                applyFailure.getMessage());
+        assertFalse(applyFailure.getMessage().contains("Plugin ready failed"),
+                applyFailure.getMessage());
+        assertEquals("apply failed", applyFailure.getCause().getMessage());
+        assertFalse(resolver.isActivated("apply-bad"));
+        assertTrue(root.children().isEmpty(), "apply 失败后不得残留子 Context");
+        assertTrue(root.resolveOptional("badSvc").isEmpty(), "失败插件的服务不应残留");
     }
 
     @Test
@@ -364,7 +398,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void unavailableCascadeSurvivesFailingDeactivation() {
+    void cascadeSurvivesFailedDeactivation() {
         Context root = new Context();
         PluginResolver resolver = new PluginResolver(root);
         Plugin bad = new Plugin() {
@@ -408,7 +442,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void serviceStopRunsBeforeEffectsRegisteredInStart() {
+    void stopRunsBeforeStartEffects() {
         List<String> log = new ArrayList<>();
         ServicePlugin svc = new ServicePlugin("ordered") {
             @Override
@@ -460,7 +494,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void locatorSnapshotTracksActivationChanges() {
+    void locatorSnapshotTracksActivation() {
         Context root = new Context();
         Plugin lazy = new Plugin() {
             public String name() {
@@ -496,7 +530,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void isolatedScopeStillResolvesItsOwnPlugins() {
+    void isolatedScopeResolvesOwnPlugins() {
         Context root = new Context();
         Context isolated = root.isolate("iso");
         Plugin provider = new Plugin() {
@@ -534,7 +568,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void longDependencyChainDisposeDoesNotOverflowStack() {
+    void longChainDisposeDoesNotOverflow() {
         Context root = new Context();
         PluginResolver resolver = new PluginResolver(root);
         int count = 1200;
@@ -571,7 +605,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void servicePluginStartErrorStillRegistersStop() {
+    void startErrorStillRegistersStop() {
         AtomicBoolean stopped = new AtomicBoolean();
         ServicePlugin plugin = new ServicePlugin("exploding") {
             @Override
@@ -594,7 +628,7 @@ class PluginLifecycleTest {
     }
 
     @Test
-    void cycleThroughNonFirstProviderIsDetected() {
+    void cycleViaNonFirstProviderDetected() {
         Context root = new Context();
         PluginResolver resolver = new PluginResolver(root)
                 .register(plugin("consumer", List.of("svc"), List.of()))

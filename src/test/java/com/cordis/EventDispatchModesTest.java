@@ -172,4 +172,20 @@ class EventDispatchModesTest {
         assertEquals("boom", thrown.getMessage());
         assertEquals(2, calls.get(), "handler 抛 Error 不得阻断后续 handler 尝试");
     }
+
+    /** parallel 模式应与 serial/waterfall/bail 一致：Error 原样透传并优先作为主异常 */
+    @Test
+    void parallelPropagatesError() {
+        Context root = new Context();
+        AtomicInteger calls = new AtomicInteger();
+        root.onReduce("e", p -> { calls.incrementAndGet(); throw new IllegalStateException("biz"); });
+        root.onReduce("e", p -> { calls.incrementAndGet(); throw new StackOverflowError("boom"); });
+        root.onReduce("e", p -> { calls.incrementAndGet(); return "ok"; });
+
+        StackOverflowError thrown = assertThrows(StackOverflowError.class,
+                () -> root.dispatchParallel("e", "x"));
+        assertEquals("boom", thrown.getMessage());
+        assertEquals(3, calls.get(), "单个 handler 失败不得阻断其余 handler");
+        assertTrue(thrown.getSuppressed().length >= 1, "其余失败应保留为 suppressed");
+    }
 }

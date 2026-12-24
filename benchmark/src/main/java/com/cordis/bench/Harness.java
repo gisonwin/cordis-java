@@ -90,8 +90,7 @@ final class Harness {
                         errors.incrementAndGet();
                     }
                     long end = System.nanoTime();
-                    long duration = end - t0;
-                    long recorded = lastEnd == 0L ? duration : end - lastEnd;
+                    long recorded = lastEnd == 0L ? end - t0 : end - lastEnd;
                     lastEnd = end;
                     metrics.record(shard, recorded, ok);
                 }
@@ -101,6 +100,7 @@ final class Harness {
             t.start();
         }
 
+        final long measureStart = System.nanoTime();
         Thread sampler = null;
         if (hook != null) {
             sampler = new Thread(() -> {
@@ -113,9 +113,12 @@ final class Harness {
                         break;
                     }
                     Metrics.WindowSnapshot w = metrics.drainWindow();
-                    series.add(sec, w, errors.get());
-                    hook.onSecond(sec, w, errors.get());
-                    sec++;
+                    long cumulativeErrors = errors.get();
+                    // 秒序号按真实经过时间计算
+                    long elapsedSec = (System.nanoTime() - measureStart) / 1_000_000_000L;
+                    sec = Math.max(sec + 1, elapsedSec);
+                    series.add(sec, w, cumulativeErrors);
+                    hook.onSecond(sec, w, cumulativeErrors);
                 }
             }, "bench-sampler");
             sampler.setDaemon(true);
@@ -138,14 +141,22 @@ final class Harness {
             }
         }
         if (sampler != null) {
+            sampler.interrupt();
             try {
-                sampler.join(2_000);
+                sampler.join(5_000);
+                if (sampler.isAlive()) {
+                    System.err.println("  [WARN] 秒级采样线程未在 5s 内退出，跳过尾部窗口汇总");
+                } else {
+                    Metrics.WindowSnapshot tail = metrics.drainWindow();
+                    if (tail.ops() > 0) {
+                        // 尾部窗口按真实经过秒数记录
+                        long tailSec = Math.max(series.lastSecond() + 1,
+                                (System.nanoTime() - measureStart) / 1_000_000_000L);
+                        series.add(tailSec, tail, errors.get());
+                    }
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-            }
-            Metrics.WindowSnapshot tail = metrics.drainWindow();
-            if (tail.ops() > 0) {
-                series.addNext(tail, errors.get());
             }
         }
         return new Result(metrics.snapshot(), series);

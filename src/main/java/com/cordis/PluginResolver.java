@@ -6,9 +6,11 @@ import com.cordis.util.Failures;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,9 +31,10 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
     /** 服务名 → 已激活且声明 provides 的插件 Context（不可变快照） */
     private volatile Map<String, List<Context>> providedServices = Map.of();
     private final ReentrantLock lock = new ReentrantLock();
-    /** 服务不可用队列，迭代处理避免长链递归 */
+    /** 服务可用/不可用队列；重入时只入队，由最外层 drain。 */
+    private final Deque<String> availableQueue = new ArrayDeque<>();
     private final Deque<String> unavailableQueue = new ArrayDeque<>();
-    private boolean drainingUnavailable;
+    private boolean draining;
 
     private final Context.ServiceLocator locator = this::locateService;
 
@@ -56,8 +59,9 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
         Throwable failure = null;
         lock.lock();
         try {
-            detectCycle();
-            List<String> order = topologicalOrder();
+            Map<String, List<String>> index = providerIndex();
+            detectCycle(index);
+            List<String> order = topologicalOrder(index);
             for (String name : order) {
                 try {
                     activateIfReady(plugins.get(name));
@@ -65,6 +69,7 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
                     failure = accumulate(failure, t, "Plugin activation failed");
                 }
             }
+            failure = drain(failure);
         } finally {
             lock.unlock();
         }
@@ -72,45 +77,42 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
         return this;
     }
 
-
-
     /** 服务可用：激活依赖已满足的 pending 插件 */
     @Override
     public void onAvailable(String serviceName) {
         Throwable failure = null;
         lock.lock();
         try {
-            for (Plugin plugin : List.copyOf(plugins.values())) {
-                if (!activated.contains(plugin.name()) && plugin.inject().contains(serviceName)) {
-                    try {
-                        activateIfReady(plugin);
-                    } catch (Throwable t) {
-                        failure = accumulate(failure, t, "Plugin activation failed");
-                    }
-                }
-            }
+            availableQueue.addLast(serviceName);
+            failure = drain(failure);
         } finally {
             lock.unlock();
         }
         Failures.rethrow(failure);
     }
 
-    /**
-    * 服务不可用：复核依赖可解析性后级联撤销依赖插件。
-    * 撤销传播通过不可用服务队列迭代执行。
-    */
+    /** 服务不可用：复核依赖可解析性后级联撤销依赖插件 */
     @Override
     public void onUnavailable(String serviceName) {
         Throwable failure = null;
         lock.lock();
         try {
             unavailableQueue.addLast(serviceName);
-            // 重入时只入队，由最外层统一 drain
-            if (drainingUnavailable) {
-                return;
-            }
-            drainingUnavailable = true;
-            try {
+            failure = drain(failure);
+        } finally {
+            lock.unlock();
+        }
+        Failures.rethrow(failure);
+    }
+
+    /** 迭代处理可用/不可用队列直至为空；重入时只入队。调用方持有 lock。 */
+    private Throwable drain(Throwable failure) {
+        if (draining) {
+            return failure;
+        }
+        draining = true;
+        try {
+            while (!unavailableQueue.isEmpty() || !availableQueue.isEmpty()) {
                 while (!unavailableQueue.isEmpty()) {
                     String current = unavailableQueue.removeFirst();
                     List<String> toDeactivate = new ArrayList<>();
@@ -130,21 +132,38 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
                         }
                     }
                 }
-            } finally {
-                drainingUnavailable = false;
+                while (!availableQueue.isEmpty()) {
+                    String current = availableQueue.removeFirst();
+                    for (Plugin plugin : List.copyOf(plugins.values())) {
+                        if (!activated.contains(plugin.name()) && plugin.inject().contains(current)) {
+                            try {
+                                activateIfReady(plugin);
+                            } catch (Throwable t) {
+                                failure = accumulate(failure, t, "Plugin activation failed");
+                            }
+                        }
+                    }
+                }
             }
         } finally {
-            lock.unlock();
+            draining = false;
         }
-        Failures.rethrow(failure);
+        return failure;
     }
 
     /** 撤销一个插件：撤销父栈 effect 并释放其 Context */
     private void deactivate(String name) {
+        Plugin plugin = plugins.get(name);
         Context ctx = pluginContexts.remove(name);
         activated.remove(name);
         // 先刷新快照，解析不再命中正在撤销的插件
         rebuildProvidedServices();
+        // 按声明的 provides 复核下游依赖
+        if (plugin != null) {
+            for (String provided : plugin.provides()) {
+                unavailableQueue.addLast(provided);
+            }
+        }
         if (ctx != null) {
             try {
                 // 撤销父栈 plugin effect（undo 即释放子 Context）
@@ -157,9 +176,10 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
 
     /** 显式卸载插件：移出注册表并释放其 Context，作为终态不再自动激活 */
     public void unload(String pluginName) {
+        Throwable failure = null;
         lock.lock();
         try {
-            plugins.remove(pluginName);
+            Plugin plugin = plugins.remove(pluginName);
             if (activated.contains(pluginName)) {
                 deactivate(pluginName);
             } else {
@@ -169,9 +189,16 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
                     ctx.dispose();
                 }
             }
+            if (plugin != null) {
+                for (String provided : plugin.provides()) {
+                    unavailableQueue.addLast(provided);
+                }
+            }
+            failure = drain(failure);
         } finally {
             lock.unlock();
         }
+        Failures.rethrow(failure);
     }
 
     /** 回滚所有已激活插件并保留注册表；单个失败不阻断其余，幂等。 */
@@ -186,6 +213,7 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
                     failure = accumulate(failure, t, "Plugin rollback failed");
                 }
             }
+            failure = drain(failure);
         } finally {
             lock.unlock();
         }
@@ -225,29 +253,41 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
                 return; // pending
             }
         }
-        // 先发布服务快照，再触发 ready
-        Context child = root.plugin(plugin, false);
+        // 先标记激活，防止 apply/ready 重入触发重复激活
         activated.add(plugin.name());
-        pluginContexts.put(plugin.name(), child);
-
-        rebuildProvidedServices();
-        // ready 失败时回滚激活状态与子树；回滚失败作为 suppressed 保留
+        Context child;
+        try {
+            child = root.plugin(plugin, false);
+            pluginContexts.put(plugin.name(), child);
+            // 先发布服务快照，再触发 ready
+            rebuildProvidedServices();
+        } catch (Throwable t) {
+            // apply 阶段失败保持 Context.plugin 的异常语义
+            rollbackFailedActivation(plugin.name(), t);
+            Failures.rethrow(t);
+            return;
+        }
         try {
             child.fireReady();
         } catch (Throwable t) {
             Throwable failure = (t instanceof Error)
                     ? t
                     : new CordisException("Plugin ready failed: " + plugin.name(), t);
-            try {
-                deactivate(plugin.name());
-            } catch (Throwable rollback) {
-                failure.addSuppressed(rollback);
-            }
+            rollbackFailedActivation(plugin.name(), failure);
             Failures.rethrow(failure);
         }
-        // 新提供的服务可能继续满足 pending 依赖，循环推进至不再激活
+        // 新提供的服务可能继续满足 pending 依赖，入队交由 drain 迭代推进
         for (String provided : plugin.provides()) {
-            onAvailable(provided);
+            availableQueue.addLast(provided);
+        }
+    }
+
+    /** 激活失败时回滚已占位的激活状态；回滚失败作为 suppressed 保留。 */
+    private void rollbackFailedActivation(String pluginName, Throwable failure) {
+        try {
+            deactivate(pluginName);
+        } catch (Throwable rollback) {
+            failure.addSuppressed(rollback);
         }
     }
 
@@ -305,49 +345,81 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
         providedServices = Map.copyOf(snapshot);
     }
 
-    private void detectCycle() {
-        Map<String, Integer> color = new HashMap<>();
-        for (String name : plugins.keySet()) {
-            if (color.getOrDefault(name, 0) == 0) {
-                dfsCycle(name, color, new ArrayDeque<>());
+    /** 服务名 → 声明提供该服务的插件名列表（单次线性建表，供环检测与拓扑排序复用） */
+    private Map<String, List<String>> providerIndex() {
+        Map<String, List<String>> index = new HashMap<>();
+        for (Plugin plugin : plugins.values()) {
+            for (String serviceName : plugin.provides()) {
+                index.computeIfAbsent(serviceName, k -> new ArrayList<>()).add(plugin.name());
             }
         }
+        return index;
     }
 
-    private void dfsCycle(String name, Map<String, Integer> color, Deque<String> path) {
-        color.put(name, 1);
-        path.push(name);
-        Plugin plugin = plugins.get(name);
-        for (String dep : plugin.inject()) {
-            // 同一服务的所有 provider 都需检查环
-            for (String provider : findProviders(dep)) {
+    /** 显式栈三色 DFS，保留环路径信息。 */
+    private void detectCycle(Map<String, List<String>> index) {
+        Map<String, Integer> color = new HashMap<>();
+        Deque<DfsFrame> stack = new ArrayDeque<>();
+        for (String name : plugins.keySet()) {
+            if (color.getOrDefault(name, 0) != 0) {
+                continue;
+            }
+            color.put(name, 1);
+            stack.push(new DfsFrame(name, providersOf(name, index).iterator()));
+            while (!stack.isEmpty()) {
+                DfsFrame frame = stack.peek();
+                if (!frame.providers.hasNext()) {
+                    color.put(frame.name, 2);
+                    stack.pop();
+                    continue;
+                }
+                String provider = frame.providers.next();
                 int c = color.getOrDefault(provider, 0);
                 if (c == 1) {
+                    List<String> path = new ArrayList<>();
+                    for (DfsFrame f : stack) {
+                        path.add(f.name);
+                    }
+                    Collections.reverse(path);
                     throw new CircularDependencyException(
-                            "Circular dependency detected: " + provider + " -> " + name + " (path=" + path + ")");
+                            "Circular dependency detected: " + provider + " -> " + frame.name
+                                    + " (path=" + path + ")");
                 }
                 if (c == 0) {
-                    dfsCycle(provider, color, path);
+                    color.put(provider, 1);
+                    stack.push(new DfsFrame(provider, providersOf(provider, index).iterator()));
                 }
             }
         }
-        path.pop();
-        color.put(name, 2);
     }
 
-    private List<String> topologicalOrder() {
+    private List<String> providersOf(String name, Map<String, List<String>> index) {
+        Plugin plugin = plugins.get(name);
+        if (plugin == null) {
+            return List.of();
+        }
+        List<String> providers = new ArrayList<>();
+        for (String dep : plugin.inject()) {
+            // 同一服务的所有 provider 都需检查环
+            providers.addAll(index.getOrDefault(dep, List.of()));
+        }
+        return providers;
+    }
+
+    private record DfsFrame(String name, Iterator<String> providers) {
+    }
+
+    private List<String> topologicalOrder(Map<String, List<String>> index) {
         Map<String, Integer> inDegree = new HashMap<>();
         Map<String, List<String>> graph = new HashMap<>();
         for (String name : plugins.keySet()) {
             inDegree.put(name, 0);
         }
-        for (Plugin plugin : plugins.values()) {
-            for (String dep : plugin.inject()) {
-                // 所有 provider 均纳入依赖边，避免遗漏非首个 provider 形成的环
-                for (String provider : new HashSet<>(findProviders(dep))) {
-                    inDegree.put(plugin.name(), inDegree.get(plugin.name()) + 1);
-                    graph.computeIfAbsent(provider, k -> new ArrayList<>()).add(plugin.name());
-                }
+        for (String name : plugins.keySet()) {
+            // 所有 provider 均纳入依赖边，避免遗漏非首个 provider 形成的环
+            for (String provider : new HashSet<>(providersOf(name, index))) {
+                inDegree.put(name, inDegree.get(name) + 1);
+                graph.computeIfAbsent(provider, k -> new ArrayList<>()).add(name);
             }
         }
         Deque<String> queue = new ArrayDeque<>();
@@ -369,16 +441,6 @@ public final class PluginResolver implements Context.ServiceListener, AutoClosea
             }
         }
         return order;
-    }
-
-    private List<String> findProviders(String serviceName) {
-        List<String> providers = new ArrayList<>();
-        for (Plugin plugin : plugins.values()) {
-            if (plugin.provides().contains(serviceName)) {
-                providers.add(plugin.name());
-            }
-        }
-        return providers;
     }
 
     public boolean isActivated(String pluginName) {

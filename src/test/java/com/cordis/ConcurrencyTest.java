@@ -93,7 +93,7 @@ class ConcurrencyTest {
     }
 
     @Test
-    void concurrentSubscribeUnsubscribeDoesNotLoseOwnEvents() throws Exception {
+    void concurrentSubscribeKeepsEvents() throws Exception {
         EventBus bus = new EventBus();
         int threads = 8;
         int loops = 300;
@@ -131,8 +131,44 @@ class ConcurrencyTest {
         assertEquals(0, lost.get(), "并发注册后的事件不得因退订清理竞争而丢失");
     }
 
+    /** 同一 handler 重复注册时，退订句柄必须只撤销自己对应的那次注册 */
     @Test
-    void concurrentDisposeDoesNotOrphanRegisteredEffects() throws Exception {
+    void unsubscribeIsPerRegistration() throws Exception {
+        Context root = new Context();
+        java.lang.reflect.Field field = Context.class.getDeclaredField("eventBus");
+        field.setAccessible(true);
+        EventBus bus = (EventBus) field.get(root);
+
+        java.util.Set<EqualHandler> identitySeen =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        EqualHandler first = new EqualHandler("same", identitySeen);
+        EqualHandler second = new EqualHandler("same", identitySeen);
+        assertEquals(first, second, "前置条件：两个 handler 实例值相等但不是同一对象");
+        assertFalse(first == second);
+
+        Runnable unsubFirst = bus.on("evt", first);
+        Runnable unsubSecond = bus.on("evt", second);
+        unsubFirst.run();
+        root.emit("evt", "x");
+        assertFalse(identitySeen.contains(first), "第一个注册应已退订");
+        assertTrue(identitySeen.contains(second), "第二个注册不应被误删");
+
+        identitySeen.clear();
+        unsubSecond.run();
+        root.emit("evt", "x");
+        assertEquals(0, identitySeen.size(), "全部退订后不应再有监听触发");
+    }
+
+    private record EqualHandler(String tag, java.util.Set<EqualHandler> seen)
+            implements java.util.function.Consumer<Object> {
+        @Override
+        public void accept(Object payload) {
+            seen.add(this);
+        }
+    }
+
+    @Test
+    void concurrentDisposeKeepsEffects() throws Exception {
         for (int round = 0; round < 20; round++) {
             Context root = new Context();
             AtomicInteger registered = new AtomicInteger();
@@ -227,7 +263,7 @@ class ConcurrencyTest {
     }
 
     @Test
-    void pluginServiceResolveDoesNotWaitForResolverLock() throws Exception {
+    void resolveIgnoresResolverLock() throws Exception {
         Context root = new Context();
         Plugin provider = new Plugin() {
             public String name() {
@@ -290,7 +326,7 @@ class ConcurrencyTest {
             running.set(false);
             observer.join(5000);
         }
-        assertFalse(observer.isAlive(), "观察线程必须已退出，避免非 daemon 线程滞留");
+        assertFalse(observer.isAlive(), "observer thread alive");
         assertTrue(violations.isEmpty(),
                 "经 children() 观察到的隔离作用域不得看到父服务: " + violations);
     }

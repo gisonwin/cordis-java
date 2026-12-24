@@ -33,7 +33,7 @@ class ContractStubTest {
     }
 
     @Test
-    void stubViaLocalTransportInvokesImplementation() {
+    void stubInvokesLocalImplementation() {
         Context root = new Context();
         // 用 FQN 作为服务键注册实现
         root.provide("cordis.demo.v1.DeviceService", new DeviceServiceImpl());

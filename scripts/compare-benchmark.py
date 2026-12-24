@@ -10,16 +10,18 @@
 
 检查内容：
   - 新出现的 violations（资源泄漏、失败回退问题）
-  - 基线里有、当前缺失的 L1/L2 场景
+  - 基线里有、当前缺失的强制场景（默认 L2；L1 原语门禁由 JMH 承担）
   - QPS 下降；P99 / P999 上升（都要超过绝对值门槛，避免计时粒度误报）；错误率上升
   - JMH L1 吞吐下降
   - 环境信息变化（默认只打印，thresholds.envBlocking=true 时失败）
 
-enforcePrefixes（默认 L1/L2）里的场景超阈值返回 1，其他场景（L3/L4/REMOTE）只打印。
+enforcePrefixes（默认仅 L2）里的场景超阈值返回 1；L1 Harness（仅 gRPC）、L3/L4/REMOTE 只打印；
+L1 原语回归由 JMH 对比单独拦截。
 """
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import statistics
 import sys
@@ -33,7 +35,7 @@ DEFAULT_THRESHOLDS = {
     "p999AbsMs": 0.001,
     "errorRateRise": 0.005,
     "jmhQpsDropPct": 15.0,
-    "enforcePrefixes": ["L1", "L2"],
+    "enforcePrefixes": ["L2"],
     "envBlocking": False,
     "failOnMissing": True,
 }
@@ -62,7 +64,7 @@ def median_metrics(reports: list[dict]) -> dict[str, dict[str, float]]:
     for report in reports:
         groups: dict[str, list[dict]] = {}
         for scenario in report.get("scenarios", []):
-            groups.setdefault(scenario["label"], []).append(scenario.get("metrics", {}))
+            groups.setdefault(scenario["label"], []).append(scenario.get("metrics") or {})
         for label, metrics_list in groups.items():
             merged = {}
             for key in METRIC_KEYS:
@@ -82,25 +84,26 @@ def median_metrics(reports: list[dict]) -> dict[str, dict[str, float]]:
     return result
 
 
-def collect_violations(reports: list[dict]) -> list[str]:
-    out: list[str] = []
+def collect_violations(reports: list[dict]) -> collections.Counter[str]:
+    """统计每条 violation 的出现次数。"""
+    out: collections.Counter[str] = collections.Counter()
     for report in reports:
         for violation in report.get("violations", []) or []:
-            if violation not in out:
-                out.append(str(violation))
+            out[str(violation)] += 1
     return out
 
 
 def env_mismatches(base_reports: list[dict], curr_reports: list[dict]) -> list[str]:
-    def env_of(reports: list[dict]) -> dict:
-        return reports[0].get("environment", {}) if reports else {}
+    def env_values(reports: list[dict], key: str) -> set[str]:
+        return {json.dumps(r.get("environment", {}).get(key), sort_keys=True, ensure_ascii=False)
+                for r in reports}
 
-    b = env_of(base_reports)
-    c = env_of(curr_reports)
     diffs = []
     for key in ENV_KEYS:
-        if b.get(key) != c.get(key):
-            diffs.append(f"{key}: {b.get(key)!r} -> {c.get(key)!r}")
+        b = env_values(base_reports, key)
+        c = env_values(curr_reports, key)
+        if b != c:
+            diffs.append(f"{key}: {sorted(b)!r} -> {sorted(c)!r}")
     return diffs
 
 
@@ -108,7 +111,7 @@ def load_jmh(paths: list[Path]) -> dict[str, list[float]]:
     scores: dict[str, list[float]] = {}
     for path in paths:
         if not path.exists():
-            continue
+            raise SystemExit(f"JMH 报告不存在: {path}")
         data = json.loads(path.read_text(encoding="utf-8"))
         for item in data.get("benchmarks", []):
             name = item.get("name", "").split(".")[-1]
@@ -143,11 +146,14 @@ def main() -> None:
     blocking: list[str] = []
     report_only: list[str] = []
 
-    # 1) 资源和回退问题：总是失败（基线里已有同样的问题时不重复报）
-    b_viol = set(collect_violations(base_reports))
-    for violation in collect_violations(curr_reports):
-        if violation not in b_viol:
-            blocking.append(f"存在问题: {violation}")
+    # 1) 资源和回退问题：新出现或次数增加都失败
+    b_viol = collect_violations(base_reports)
+    c_viol = collect_violations(curr_reports)
+    for violation, count in c_viol.items():
+        base_count = b_viol.get(violation, 0)
+        if count > base_count:
+            detail = f"（{base_count} -> {count} 次）" if base_count > 0 else f"（{count} 次）"
+            blocking.append(f"存在问题: {violation}{detail}")
 
     # 2) 环境是否一致
     diffs = env_mismatches(base_reports, curr_reports)
@@ -185,6 +191,10 @@ def main() -> None:
                 findings.append(f"{label}: P999 上升 {rise:.1f}% ({bp999:.4f} -> {cp999:.4f} ms)")
         if cm["errorRate"] - bm["errorRate"] > th["errorRateRise"]:
             findings.append(f"{label}: 错误率上升 {bm['errorRate']:.4f} -> {cm['errorRate']:.4f}")
+        # maxMs 受单次 GC/JIT 抖动影响大，只做提示不做门禁
+        bmax, cmax = bm["maxMs"], cm["maxMs"]
+        if bmax > 0 and cmax > bmax * 2 and cmax - bmax > 1.0:
+            report_only.append(f"{label}: Max 上升 {bmax:.3f} -> {cmax:.3f} ms（仅提示）")
         if enforced:
             blocking.extend(findings)
         else:

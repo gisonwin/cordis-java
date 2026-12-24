@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ContextTest {
 
     @Test
-    void childInheritsParentServiceButNotViceVersa() {
+    void childSeesParentServiceOnly() {
         Context root = new Context();
         root.provide("database", "DB-ROOT");
 

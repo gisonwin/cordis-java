@@ -42,8 +42,9 @@ final class L3HotSwap {
     static List<L1Baseline.Report> run(BenchOptions opt) {
         List<L1Baseline.Report> reports = new ArrayList<>();
         CordisConfigLoader.allowPackages("com.cordis.bench");
-        int loadThreads = Math.max(1, (int) Math.ceil(L2Steady.findKneeThreads(opt) * 0.8));
-        System.out.println("  >> L3 热插拔负载并发 = " + loadThreads + " (80% 拐点)");
+        // 负载按拐点估算，最小并发 4
+        int loadThreads = Math.max(4, (int) Math.ceil(L2Steady.findKneeThreads(opt) * 0.8));
+        System.out.println("  >> L3 热插拔负载并发 = " + loadThreads + " (按拐点估算，下限 4)");
 
         reports.add(measureResolver(opt, loadThreads, 1000L, "L3 resolver unload/onAvailable"));
         reports.add(measureResolver(opt, loadThreads, 50L, "L3 resolver burst hot-swap (50ms interval)"));
@@ -64,7 +65,7 @@ final class L3HotSwap {
             String payload = "x".repeat(64);
             AtomicBoolean running = new AtomicBoolean(true);
             AtomicLong swaps = new AtomicLong();
-            List<SwapEvent> events = new ArrayList<>();
+            List<SwapEvent> events = new java.util.concurrent.CopyOnWriteArrayList<>();
             CountDownLatch swapStart = new CountDownLatch(1);
             AtomicLong startNs = new AtomicLong();
 
@@ -137,7 +138,7 @@ final class L3HotSwap {
             AtomicBoolean running = new AtomicBoolean(true);
             AtomicLong gen = new AtomicLong();
             AtomicLong startNs = new AtomicLong();
-            List<SwapEvent> events = new ArrayList<>();
+            List<SwapEvent> events = new java.util.concurrent.CopyOnWriteArrayList<>();
             Metrics.SecondSeries series = new Metrics.SecondSeries();
             CountDownLatch swapStart = new CountDownLatch(1);
             try (ConfigReloader reloader = new ConfigReloader(root, yml, 10_000L)) {
@@ -213,7 +214,7 @@ final class L3HotSwap {
             AtomicBoolean running = new AtomicBoolean(true);
             AtomicLong gen = new AtomicLong();
             AtomicLong startNs = new AtomicLong();
-            List<SwapEvent> events = new ArrayList<>();
+            List<SwapEvent> events = new java.util.concurrent.CopyOnWriteArrayList<>();
             CountDownLatch swapStart = new CountDownLatch(1);
 
             try (ConfigReloader reloader = new ConfigReloader(root, yml)) {
@@ -283,14 +284,24 @@ final class L3HotSwap {
         }
     }
 
-    private static void stopSwapper(Thread swapper, AtomicBoolean running) {
+    /** 停止切换线程并等待其退出；超时返回 false（事件列表为写时复制，读侧仍安全）。 */
+    private static boolean stopSwapper(Thread swapper, AtomicBoolean running) {
         running.set(false);
+        if (!swapper.isAlive()) {
+            return true;
+        }
         swapper.interrupt();
         try {
             swapper.join(3_000);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
+        if (swapper.isAlive()) {
+            System.err.println("  [WARN] 切换线程 " + swapper.getName() + " 未在 3s 内退出");
+            return false;
+        }
+        return true;
     }
 
     /** 把秒级窗口序列与切换事件合并进同一 JSON（用秒序号对应）。 */

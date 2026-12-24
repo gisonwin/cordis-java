@@ -65,6 +65,12 @@ public final class Context implements AutoCloseable {
     private volatile boolean disposed;
 
 
+    /**
+     * 服务可用性监听器。
+     *
+     * <p>并发 provide/withdraw 时通知在锁外发出，可用/不可用事件可能交错到达；
+     * 监听器如需强一致状态，应以 {@link Context#resolveOptional(String)} 实时复核。</p>
+     */
     public interface ServiceListener {
         void onAvailable(String serviceName);
 
@@ -297,7 +303,7 @@ public final class Context implements AutoCloseable {
         return Optional.ofNullable(resolveRaw(serviceName));
     }
 
-        @SuppressWarnings("resource")
+    @SuppressWarnings("resource")
     private Object resolveRaw(String serviceName) {
         for (Context c = this; c != null; c = c.parent) {
             // 解析热路径无锁读取
@@ -343,9 +349,14 @@ public final class Context implements AutoCloseable {
         return services.get(serviceName);
     }
 
+    /** 插件 effect 的 owner 命名空间 */
+    private static String pluginOwner(String pluginName) {
+        return "plugin:" + pluginName;
+    }
+
     /** 撤销插件的注册 effect（其 undo 释放子 Context） */
     void disposePluginEffect(String pluginName) {
-        effects.disposeOwner(pluginName);
+        effects.disposeOwner(pluginOwner(pluginName));
     }
 
     /** 注册可逆副作用，存活检查与入栈原子完成 */
@@ -374,7 +385,7 @@ public final class Context implements AutoCloseable {
     }
 
     /** 沿 parent 链冒泡发射事件 */
-        @SuppressWarnings("resource")
+    @SuppressWarnings("resource")
     public Context emit(String event, Object payload) {
         checkAlive();
         Throwable failure = null;
@@ -407,7 +418,7 @@ public final class Context implements AutoCloseable {
     }
 
     /** 收集从当前作用域到根的 reducer */
-        @SuppressWarnings("resource")
+    @SuppressWarnings("resource")
     private List<java.util.function.Function<Object, Object>> reducers(String event) {
         List<java.util.function.Function<Object, Object>> all = new ArrayList<>();
         for (Context c = this; c != null; c = c.parent) {
@@ -536,7 +547,7 @@ public final class Context implements AutoCloseable {
     }
 
     /** 发射类型化事件 */
-        @SuppressWarnings("resource")
+    @SuppressWarnings("resource")
     public <M> Context emitTyped(String event, M message) {
         checkAlive();
         Objects.requireNonNull(message, "message");
@@ -610,7 +621,7 @@ public final class Context implements AutoCloseable {
             child = new Context(this, pluginName);
             children.add(child);
             // 占位 effect 用于取消正在 apply/ready 的加载
-            registration = effects.push(pluginName, "plugin:" + pluginName, child::dispose);
+            registration = effects.push(pluginOwner(pluginName), "plugin:" + pluginName, child::dispose);
         } finally {
             lock.unlock();
         }
@@ -641,7 +652,7 @@ public final class Context implements AutoCloseable {
     /** 按 owner 卸载插件并释放子 Context */
     public void unload(String pluginName) {
         checkAlive();
-        effects.disposeOwner(pluginName);
+        effects.disposeOwner(pluginOwner(pluginName));
     }
 
     public EffectStack effects() {

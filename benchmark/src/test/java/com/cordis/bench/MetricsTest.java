@@ -8,10 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MetricsTest {
 
     @Test
-    void windowPercentilesUseAllSamplesInsteadOfTruncatingAtFirstFiftyThousand() {
+    void windowPercentilesUseAllSamples() {
         Metrics metrics = new Metrics();
         Metrics.Shard shard = metrics.newShard();
-        // 前 50k 条为 1ms，之后 70k 条为 10ms；旧实现只保留前 50k 样本，会误报 P99≈1ms
+        // 前 50k 条为 1ms，之后 70k 条为 10ms，P99 应反映后段样本
         for (int i = 0; i < 50_000; i++) {
             metrics.record(shard, 1_000_000L, true);
         }
@@ -25,7 +25,7 @@ class MetricsTest {
     }
 
     @Test
-    void secondSeriesKeepsContiguousSecondIndexes() {
+    void secondSeriesKeepsMonotonicSeconds() {
         Metrics.SecondSeries series = new Metrics.SecondSeries();
         Metrics.WindowSnapshot w = new Metrics.WindowSnapshot(10, 1.0, 0.1, 0.2, 1.0, 32);
         series.add(0, w, 0);
