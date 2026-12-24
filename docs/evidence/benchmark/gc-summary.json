@@ -1,7 +1,7 @@
 {
-  "gcEvents": 126,
-  "totalPauseMs": 219.763,
-  "maxPauseMs": 14.003,
-  "avgPauseMs": 1.744,
-  "p99PauseMs": 11.9
+  "gcEvents": 1524,
+  "totalPauseMs": 4195.667,
+  "maxPauseMs": 45.034,
+  "avgPauseMs": 2.753,
+  "p99PauseMs": 23.445
 }

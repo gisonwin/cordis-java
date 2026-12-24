@@ -1,12 +1,13 @@
 {
   "kind": "jmh-l1",
-  "environment": {"timestamp":"2026-12-22T15:34:33.192364296Z","hostname":"gison-ThinkPad","pid":875409,"jdk":"21.0.5","jvmVendor":"Oracle Corporation","jvmName":"Java HotSpot(TM) 64-Bit Server VM","jvmVersion":"21.0.5+9-LTS-239","jvmArgs":[],"heapInitMb":184,"heapMaxMb":2916,"gcCollectors":["G1 Young Generation","G1 Concurrent GC","G1 Old Generation"],"os":"Linux","osVersion":"7.0.0-44-generic","osArch":"amd64","availableProcessors":4,"cpuModel":"Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz","totalMemoryMb":11657},
+  "params": {"warmupIterations":3,"measurementIterations":5,"forks":2,"threads":4},
+  "environment": {"timestamp":"2026-12-24T00:24:15.780331746Z","hostname":"gison-ThinkPad","pid":1203932,"jdk":"21.0.5","jvmVendor":"Oracle Corporation","jvmName":"Java HotSpot(TM) 64-Bit Server VM","jvmVersion":"21.0.5+9-LTS-239","jvmArgs":["-Djmh.warmup=3","-Djmh.measure=5","-Djmh.forks=2","-Djmh.threads=4"],"heapInitMb":184,"heapMaxMb":2916,"gcCollectors":["G1 Young Generation","G1 Concurrent GC","G1 Old Generation"],"os":"Linux","osVersion":"7.0.0-44-generic","osArch":"amd64","availableProcessors":4,"cpuModel":"Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz","totalMemoryMb":11657},
   "benchmarks": [
-    {"name":"com.cordis.bench.JmhL1.deriveDispose","score":1817128.27,"error":57613.91,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.dispatchSerial","score":16995495.98,"error":2400886.31,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.effectPushRemove","score":9694993.56,"error":441753.64,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.emitNoHandler","score":213423858.14,"error":99552986.84,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.localStubEcho","score":213131299.61,"error":41634266.93,"unit":"ops/s","confidence":0.999},
-    {"name":"com.cordis.bench.JmhL1.resolve","score":296651154.76,"error":59867732.12,"unit":"ops/s","confidence":0.999}
+    {"name":"com.cordis.bench.JmhL1.deriveDispose","score":1880307.27,"error":110548.90,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.dispatchSerial","score":14851817.58,"error":2808866.05,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.effectPushRemove","score":9659651.62,"error":453107.15,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.emitNoHandler","score":276899142.68,"error":44357869.60,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.localStubEcho","score":22259391.91,"error":4174875.12,"unit":"ops/s","confidence":0.999},
+    {"name":"com.cordis.bench.JmhL1.resolve","score":311968045.59,"error":62140748.98,"unit":"ops/s","confidence":0.999}
   ]
 }

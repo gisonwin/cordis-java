@@ -1,7 +1,12 @@
 {
-  "qpsDropPct": 40.0,
-  "p99RisePct": 60.0,
-  "p99AbsMs": 0.1,
+  "qpsDropPct": 25.0,
+  "p99RisePct": 50.0,
+  "p99AbsMs": 0.001,
+  "p999RisePct": 60.0,
+  "p999AbsMs": 0.001,
   "errorRateRise": 0.005,
-  "enforcePrefixes": ["L1", "L2"]
+  "jmhQpsDropPct": 25.0,
+  "enforcePrefixes": ["L1", "L2"],
+  "envBlocking": true,
+  "failOnMissing": true
 }

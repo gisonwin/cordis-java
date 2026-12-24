@@ -8,9 +8,9 @@
 | 层 | 名称 | 内容 |
 |---|---|---|
 | **L1** | 零插件基线 | `Context` 原语（resolve/effect/derive/emit/dispatch）、`LocalTransport` stub、in-process `GrpcTransport` unary 的基础开销 |
-| **L2** | 静态插件稳态 | 插件链规模（1/5/20）× payload（64B/10KB）、菱形依赖、并发阶梯找吞吐拐点、四种事件分发模式 |
-| **L3** | 高并发动态热插拔冲击 | 80% 拐点并发下：`PluginResolver.unload + onAvailable`、`ConfigReloader` 代际切换；输出秒级 QPS/P99/P999/失败率与切换耗时 |
-| **L4** | 长稳与高频插拔疲劳 | 反复卸载/重载与代际切换，校验 `children/effects/listeners/threads/fd/activeServices` 回到基线 |
+| **L2** | 静态插件稳态 | 插件链规模（1/5/20）× payload（64B/10KB，payload 实际拷贝）、菱形依赖、并发阶梯找吞吐拐点、四种事件分发模式单独测量 |
+| **L3** | 高并发动态热插拔冲击 | 80% 拐点并发下：`PluginResolver.unload + onAvailable`、`ConfigReloader` 代际切换，两条路径都测稳态 1s 和突发 50ms；输出秒级 QPS/P99/P999/失败率与切换耗时 |
+| **L4** | 长稳、失败回退与高频插拔疲劳 | 反复卸载/重载、代际切换、坏配置回退与恢复；校验 `children/effects/listeners/threads/fd/heapAfterGc/activeServices` 是否回到基线 |
 
 ## 运行
 
@@ -30,10 +30,15 @@ COLLECT_SYSTEM=1 ASYNC_PROFILER_HOME=/path/to/async-profiler ./scripts/run-bench
 # 环境隔离与长稳（12–24h）
 CPU_CORES=0-3 ULIMIT_NOFILE=65535 ENDURANCE=1 ./scripts/run-benchmark.sh
 
-# 回归门禁（与基线报告对比，重复场景取均值；L1/L2 硬阻断：QPS 降>15% / P99 升>20% / 错误率升>0.5%，L3/L4 仅报告）
-# CI 共享 Runner 噪声较大，workflow 使用 benchmark/ci-thresholds.json（QPS 降>40% / P99 升>60%）
-BASELINE_REPORT=docs/evidence/benchmark/baseline.json ./scripts/run-benchmark.sh
+# 回归门禁（与基线报告对比，重复取中位数；L1/L2 超阈值会失败：QPS 降>15% / P99 升>20% /
+# P999 升>30% / 错误率升>0.5% / JMH 吞吐降>15%，violations 和缺失场景也会拦截，L3/L4 只报告）
+# CI 使用 benchmark/ci-thresholds.json（QPS 降>25% / P99 升>50% / JMH 降>25%，环境不同也失败），
+# workflow 交错跑两轮基线和当前分支，再取多轮中位数
+BASELINE_REPORT=docs/evidence/benchmark/baseline.json THRESHOLDS=benchmark/ci-thresholds.json \
+  BASELINE_JMH_REPORT=docs/evidence/benchmark/jmh-baseline.json ./scripts/run-benchmark.sh
 ```
+
+压测结束后脚本会用 `report.json`、`jmh-l1.json`、`gc-summary.json` 重新生成同目录的 `REPORT.md`，文档里的数字不会和原始数据对不上。
 
 `--layer jmh` 单独运行 JMH L1（`jmh-l1.json` 含 score ± 99.9% 置信区间）。JMH 以独立 `java -cp` 启动，保证 fork 子进程 classpath 完整。
 
@@ -85,16 +90,17 @@ PYTHON=/tmp/bench-venv/bin/python ./scripts/run-benchmark.sh
 | 项 | 实现 |
 |---|---|
 | L1 精度 | JMH（fork 隔离、预热、Blackhole、99.9% 置信区间），`JmhL1.java` |
-| 统计严谨性 | L2 拐点每档 `--repeats` 轮重复，均值±标准差与 95% CI（`Stats.java`） |
-| 热插拔冲击 | L3 毫秒级突发插拔（50ms 间隔）+ HdrHistogram 长尾分位（P9999） |
-| 真实网络视角 | 独立进程 gRPC Mock 后端 + `GrpcRemoteView`，跨进程/跨机压测 |
+| 统计严谨性 | 延迟按线程分片写 HdrHistogram（`SingleWriterRecorder`），计数用 `LongAdder`；窗口分位用全部样本计算；L2 拐点每档 `--repeats` 轮重复（`Stats.java`） |
+| 热插拔冲击 | L3 毫秒级突发插拔（50ms 间隔，resolver 和 ConfigReloader 都覆盖），切换事件时间与秒级窗口对齐，输出 P9999 长尾分位 |
+| 失败回退 | 坏配置重载失败后旧代仍可解析、修复后能切换，检查失败会写入 `violations` 并返回非零退出码 |
+| 真实网络视角 | 独立进程 gRPC Mock 后端 + `GrpcRemoteView`，启动后先预热 2s 再测，支持跨进程/跨机 |
 | 系统级指标 | `collect-system-metrics.sh`（pidstat CPU/上下文切换、可选 async-profiler 火焰图）、`parse-gc-log.py`（GC 停顿汇总）、`directMemoryUsedMb` |
 | 长稳 | `--endurance`（默认 12h 周期插拔）+ `CPU_CORES`/`ULIMIT_NOFILE` 环境隔离 |
-| 门禁 | `compare-benchmark.py`（重复 label 聚合均值；L1/L2 硬阻断，L3/L4 仅报告）；PR 在同一 Runner 上依次跑 main 基线与当前分支后对比，CI 使用 `benchmark/ci-thresholds.json` 放宽阈值吸收共享 Runner 噪声 |
+| 门禁 | `compare-benchmark.py` 取中位数做对比，检查 L1/L2 性能、JMH 吞吐、violations、缺失场景和环境信息（L3/L4 只报告）；PR 在同一 Runner 上交错跑两轮 main 基线与当前分支，门禁脚本和阈值优先用 main 分支里的版本 |
 
 ## 指标
 
-- 吞吐与延迟：`qps`、`p50Ms` / `p90Ms` / `p99Ms` / `p999Ms` / `maxMs`，以及 HdrHistogram 微秒分位 `histogram`（含 P9999/总采样数）；
+- 吞吐与延迟：`qps`、`p50Ms` / `p90Ms` / `p99Ms` / `p999Ms` / `maxMs`（纳秒精度 HdrHistogram 合并全程/窗口全量样本），以及 `histogram`（含 P9999/总采样数）；延迟在闭环压测下记录，单次耗时包含与上一次操作之间的间隔，近似补偿 coordinated omission；
 - 堆外：`directMemoryUsedMb`（Netty/gRPC Direct Memory）；
 - 错误率：`errors` / `errorRate`（热插拔窗口内的服务解析失效、超时等）；
 - 资源：`heapUsedMb`、`metaspaceUsedMb`、`gcCount` / `gcTimeMs`、`threadCount` / `cordisThreads`、`fdCount`；
@@ -110,9 +116,11 @@ Metaspace 仅作辅助观察（增长 >64MB 才报警）；真正的泄漏判据
 - `serviceListeners` / `serviceLocators` 数量不增长；
 - `cordis-*` 线程数不增长；
 - FD 数不增长（阈值 +5）；
-- 夹具 `ACTIVE_SERVICES` 归零（或与首代基线一致）。
+- GC 后存活堆不增长（阈值 +32MB）；
+- 夹具 `ACTIVE_SERVICES` 归零（或与首代基线一致）；
+- 坏配置回退和恢复验证全部通过。
 
-L4 对每项判据输出 `[OK] 资源回收干净` 或 `[LEAK?] <明细>`。
+L4 对每项检查输出 `[OK] 资源回收干净` 或 `[LEAK?] <明细>`；发现问题时写入报告顶层的 `violations`，压测进程返回 1，门禁也会失败。
 
 ## 报告结构
 
@@ -123,6 +131,7 @@ L4 对每项判据输出 `[OK] 资源回收干净` 或 `[LEAK?] <明细>`。
   "warmupSec": 2,
   "measureSec": 5,
   "cycles": 100,
+  "repeats": 3,
   "wallMs": 123456,
   "environment": {
     "timestamp": "2026-12-22T...", "hostname": "...", "pid": 12345,
@@ -132,6 +141,7 @@ L4 对每项判据输出 `[OK] 资源回收干净` 或 `[LEAK?] <明细>`。
     "os": "Linux", "osVersion": "...", "osArch": "amd64",
     "availableProcessors": 8, "cpuModel": "Intel(R) Core(TM) ...", "totalMemoryMb": 11937
   },
+  "violations": [],
   "scenarios": [
     { "label": "L1 resolve", "metrics": { "qps": 0, "p99Ms": 0, "...": 0 }, "series": [] }
   ]

@@ -90,12 +90,14 @@ def plot_l2(scenarios: list[dict], out_dir: Path) -> None:
     # 并发阶梯：QPS 与 P99 双轴折线
     ramp = [s for s in scenarios if "ramp threads=" in s["label"]]
     if ramp:
-        threads = [int(s["label"].split("ramp threads=")[1].split()[0]) for s in ramp]
-        order = sorted(range(len(threads)), key=lambda i: threads[i])
-        tx = [threads[i] for i in order]
-        qps = [ramp[i]["metrics"]["qps"] for i in order]
-        p99 = [ramp[i]["metrics"]["p99Ms"] for i in order]
-        p999 = [ramp[i]["metrics"]["p999Ms"] for i in order]
+        groups: dict[int, list[dict]] = {}
+        for s in ramp:
+            t = int(s["label"].split("ramp threads=")[1].split()[0])
+            groups.setdefault(t, []).append(s["metrics"])
+        tx = sorted(groups)
+        qps = [sum(x["qps"] for x in groups[t]) / len(groups[t]) for t in tx]
+        p99 = [sum(x["p99Ms"] for x in groups[t]) / len(groups[t]) for t in tx]
+        p999 = [sum(x["p999Ms"] for x in groups[t]) / len(groups[t]) for t in tx]
         fig, ax1 = plt.subplots(figsize=(9, 4.5))
         ax1.plot(tx, qps, marker="o", color=COLORS[0], linewidth=2, label="QPS")
         ax1.set_xlabel("并发线程数")
@@ -146,7 +148,9 @@ def plot_l3(scenarios: list[dict], out_dir: Path) -> None:
         swaps = series.get("swaps", [])
         if not seconds:
             continue
-        if "burst" in s["label"]:
+        if "resolver burst" in s["label"]:
+            slug = "resolver_burst"
+        elif "burst" in s["label"]:
             slug = "burst"
         elif "resolver" in s["label"]:
             slug = "unload"
@@ -247,7 +251,10 @@ def plot_l4(scenarios: list[dict], out_dir: Path) -> None:
         cycles = _series_of(s).get("cycles", [])
         if not cycles:
             continue
-        slug = "resolver" if "resolver" in s["label"] else "reloader"
+        if "failure" in s["label"]:
+            slug = "fallback"
+        else:
+            slug = "resolver" if "resolver" in s["label"] else "reloader"
         xs = [c["cycle"] for c in cycles]
         dur = [c["durationMs"] for c in cycles]
 
@@ -261,7 +268,7 @@ def plot_l4(scenarios: list[dict], out_dir: Path) -> None:
         # 资源回收趋势（counts 归零/稳定即无泄漏）
         for key, color in [("children", COLORS[1]), ("effects", COLORS[2]),
                            ("listeners", COLORS[3]), ("cordisThreads", COLORS[4])]:
-            ax2.plot(xs, [c[key] for c in cycles], label=key, color=color, linewidth=1.5)
+            ax2.plot(xs, [c.get(key, 0) for c in cycles], label=key, color=color, linewidth=1.5)
         ax2.set_xlabel("插拔轮次")
         ax2.set_ylabel("存活资源数")
         ax2.grid(True, alpha=0.3)
@@ -284,7 +291,7 @@ def main() -> None:
     plot_l3(scenarios, out_dir)
     plot_l4(scenarios, out_dir)
     plot_remote(scenarios, out_dir)
-    plot_jmh(report.parent / "jmh-l1.json", out_dir)
+    plot_jmh(out_dir / "jmh-l1.json", out_dir)
 
 
 if __name__ == "__main__":

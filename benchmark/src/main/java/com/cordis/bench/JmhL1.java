@@ -117,8 +117,12 @@ public class JmhL1 {
                 .build();
         try {
             java.util.Collection<RunResult> results = new Runner(opts).run();
-            StringBuilder sb = new StringBuilder("{\n  \"kind\": \"jmh-l1\",\n  \"environment\": ")
-                    .append(Environment.toJson()).append(",\n  \"benchmarks\": [\n");
+            StringBuilder sb = new StringBuilder("{\n  \"kind\": \"jmh-l1\",\n")
+                    .append(String.format(java.util.Locale.ROOT,
+                            "  \"params\": {\"warmupIterations\":%d,\"measurementIterations\":%d,\"forks\":%d,\"threads\":%d},\n",
+                            warmup, measure, forks, threads))
+                    .append("  \"environment\": ").append(Environment.toJson())
+                    .append(",\n  \"benchmarks\": [\n");
             int i = 0;
             for (RunResult rr : results) {
                 Result<?> primary = rr.getPrimaryResult();

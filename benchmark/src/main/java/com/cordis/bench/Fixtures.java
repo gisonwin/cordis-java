@@ -20,6 +20,12 @@ final class Fixtures {
 
     static final String FQN = "cordis.bench.v1.EchoService";
     static final AtomicInteger ACTIVE_SERVICES = new AtomicInteger();
+    /** 防止 JIT 消除返回结果和 payload 拷贝。 */
+    private static final Object[] SINK = new Object[2];
+
+    static void blackhole(Object o) {
+        SINK[0] = o;
+    }
 
     private Fixtures() {
     }
@@ -40,7 +46,12 @@ final class Fixtures {
 
         @Override
         public String echo(String payload) {
-            return payload.length() == responseBytes ? payload : "x".repeat(responseBytes);
+            if (payload.length() == responseBytes) {
+                // new String(String) 会共享底层数组，这里先转 char[] 再构造，确保真的复制了数据
+                char[] chars = payload.toCharArray();
+                return new String(chars);
+            }
+            return "x".repeat(responseBytes);
         }
     }
 

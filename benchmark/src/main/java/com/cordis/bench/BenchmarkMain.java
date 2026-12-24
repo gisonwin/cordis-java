@@ -66,17 +66,25 @@ public final class BenchmarkMain {
             reports.addAll(GrpcRemoteView.run(opt, opt.remoteTarget));
         }
 
-        String json = buildReport(opt, reports, System.currentTimeMillis() - start);
+        List<String> violations = L4Fatigue.violations();
+        String json = buildReport(opt, reports, violations, System.currentTimeMillis() - start);
         Path out = opt.out;
         if (out.getParent() != null) {
             Files.createDirectories(out.getParent());
         }
         Files.writeString(out, json, StandardCharsets.UTF_8);
         System.out.println("=== 报告已写入 " + out + " (" + reports.size() + " 个场景) ===");
+        if (!violations.isEmpty()) {
+            System.err.println("=== 发现 " + violations.size() + " 项资源/正确性检查失败 ===");
+            for (String v : violations) {
+                System.err.println("  [VIOLATION] " + v);
+            }
+            System.exit(1);
+        }
     }
 
     private static String buildReport(BenchOptions opt, List<L1Baseline.Report> reports,
-                                      long wallMs) {
+                                      List<String> violations, long wallMs) {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"layer\": \"").append(opt.layer).append("\",\n");
@@ -85,8 +93,14 @@ public final class BenchmarkMain {
         sb.append("  \"measureSec\": ").append(opt.measureSec).append(",\n");
         sb.append("  \"plugins\": ").append(opt.pluginCount).append(",\n");
         sb.append("  \"cycles\": ").append(opt.cycles).append(",\n");
+        sb.append("  \"repeats\": ").append(opt.repeats).append(",\n");
         sb.append(String.format(Locale.ROOT, "  \"wallMs\": %d,\n", wallMs));
         sb.append("  \"environment\": ").append(Environment.toJson()).append(",\n");
+        sb.append("  \"violations\": [");
+        for (int i = 0; i < violations.size(); i++) {
+            sb.append(i > 0 ? "," : "").append('"').append(jsonEscape(violations.get(i))).append('"');
+        }
+        sb.append("],\n");
         sb.append("  \"scenarios\": [\n");
         for (int i = 0; i < reports.size(); i++) {
             sb.append("    ").append(reports.get(i).toJson());
@@ -94,6 +108,22 @@ public final class BenchmarkMain {
         }
         sb.append("  ]\n");
         sb.append("}\n");
+        return sb.toString();
+    }
+
+    private static String jsonEscape(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> sb.append(c);
+            }
+        }
         return sb.toString();
     }
 }

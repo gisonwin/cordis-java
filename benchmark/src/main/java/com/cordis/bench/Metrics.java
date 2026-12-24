@@ -1,6 +1,7 @@
 package com.cordis.bench;
 
 import org.HdrHistogram.Histogram;
+import org.HdrHistogram.SingleWriterRecorder;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -9,41 +10,55 @@ import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
- * 轻量指标采集器：延迟分位（P50/P90/P99/P999）、吞吐、错误率、GC、堆、线程与 FD。
- * 刻意不引入 JMH / 外部依赖，保证离线可跑且与内核同源。
+ * 指标采集器：按线程分片记录延迟，采样线程按秒汇总，避免逐请求全局锁竞争。
  *
- * <p>同时维护累计样本与「秒窗口」样本，窗口用于 L3 热插拔抖动曲线。</p>
+ * <p>每个压测线程持有独立的 {@link SingleWriterRecorder}（单写者、无锁快路径），
+ * 计数器使用 {@link LongAdder}；采样线程与最终快照只做 O(分片数) 的合并。
+ * 延迟以纳秒精度落入 HdrHistogram，经分片区间直方图累加得到全程分布，
+ * 窗口分位由全部请求计算，不再受固定样本数组截断影响。</p>
  */
 final class Metrics {
 
-    /** 累计水塘采样与单窗口样本上限；超出后计数仍递增，但样本按水塘算法有界保留。 */
-    private static final int MAX_SAMPLES = 100_000;
-    private static final int MAX_WINDOW_SAMPLES = 50_000;
+    /** HdrHistogram 记录单位：纳秒，上限 10s。 */
+    private static final long HIGHEST_NS = 10_000_000_000L;
+    private static final int SIGNIFICANT_DIGITS = 3;
 
-    private final AtomicLong ops = new AtomicLong();
-    private final AtomicLong errors = new AtomicLong();
-    private final AtomicLong totalLatencyNs = new AtomicLong();
-    private final AtomicLong sampleCount = new AtomicLong();
-    private final long[] samples = new long[MAX_SAMPLES];
-    /** HdrHistogram：微秒精度，覆盖 1us ~ 10s，用于精确长尾分位与尖刺分布。 */
-    private final Histogram histogram = new Histogram(3);
+    private final LongAdder ops = new LongAdder();
+    private final LongAdder errors = new LongAdder();
+    private final LongAdder totalLatencyNs = new LongAdder();
+    private final List<Shard> shards = new CopyOnWriteArrayList<>();
+    private final ThreadLocal<Shard> fallbackShard = ThreadLocal.withInitial(this::newShard);
+    private final Histogram cumulative = new Histogram(HIGHEST_NS, SIGNIFICANT_DIGITS);
+    private final Object mergeLock = new Object();
+
     private final long startNanos;
     private final long gcCountAtStart;
     private final long gcTimeAtStart;
-
-    private volatile Window window = new Window();
+    private long lastDrainNanos;
 
     Metrics() {
         startNanos = System.nanoTime();
+        lastDrainNanos = startNanos;
         long[] gc = gcTotals();
         gcCountAtStart = gc[0];
         gcTimeAtStart = gc[1];
+    }
+
+    /** 单线程写者分片：由压测线程独占写入，采样线程仅在窗口切换时读取。 */
+    final class Shard {
+        final SingleWriterRecorder recorder = new SingleWriterRecorder(HIGHEST_NS, SIGNIFICANT_DIGITS);
+    }
+
+    /** 为指定线程创建并注册分片；建议在压测线程启动前创建，保证首秒窗口完整。 */
+    Shard newShard() {
+        Shard shard = new Shard();
+        shards.add(shard);
+        return shard;
     }
 
     void record(long latencyNs) {
@@ -51,50 +66,74 @@ final class Metrics {
     }
 
     void record(long latencyNs, boolean success) {
-        ops.incrementAndGet();
-        totalLatencyNs.addAndGet(latencyNs);
+        record(fallbackShard.get(), latencyNs, success);
+    }
+
+    void record(Shard shard, long latencyNs, boolean success) {
+        ops.increment();
+        totalLatencyNs.add(latencyNs);
         if (!success) {
-            errors.incrementAndGet();
+            errors.increment();
         }
-        // 累计水塘采样：保证长跑时 P99/P999 仍无偏
-        long seq = sampleCount.getAndIncrement();
-        if (seq < MAX_SAMPLES) {
-            samples[(int) seq] = latencyNs;
-        } else {
-            long r = java.util.concurrent.ThreadLocalRandom.current().nextLong(seq + 1);
-            if (r < MAX_SAMPLES) {
-                samples[(int) r] = latencyNs;
+        long ns = Math.max(1L, latencyNs);
+        if (ns > HIGHEST_NS) {
+            ns = HIGHEST_NS;
+        }
+        shard.recorder.recordValue(ns);
+    }
+
+    /** 取出自上次调用以来的所有分片区间直方图并累加进全程分布。 */
+    private Histogram drainAllIntervals() {
+        Histogram interval = new Histogram(HIGHEST_NS, SIGNIFICANT_DIGITS);
+        for (Shard shard : shards) {
+            Histogram part = shard.recorder.getIntervalHistogram();
+            if (part.getTotalCount() > 0) {
+                interval.add(part);
             }
         }
-        Window w = window;
-        int idx = w.count.getAndIncrement();
-        if (idx >= 0 && idx < MAX_WINDOW_SAMPLES) {
-            w.samples[idx] = latencyNs;
+        synchronized (mergeLock) {
+            cumulative.add(interval);
         }
-        long us = Math.max(1L, latencyNs / 1_000L);
-        synchronized (histogram) {
-            histogram.recordValue(us);
+        return interval;
+    }
+
+    private Histogram cumulativeCopy() {
+        synchronized (mergeLock) {
+            return cumulative.copy();
         }
     }
 
-    /** 导出 HdrHistogram 长尾分位（微秒），用于对外发布级延迟分布。 */
+    /** 取出并重置当前秒窗口，返回该窗口的延迟分位（窗口包含全部请求，不截断）。 */
+    WindowSnapshot drainWindow() {
+        long now = System.nanoTime();
+        double windowSec = Math.max(0.001, (now - lastDrainNanos) / 1e9);
+        lastDrainNanos = now;
+        Histogram window = drainAllIntervals();
+        return new WindowSnapshot(window.getTotalCount(), windowSec,
+                percentileMs(window, 0.99), percentileMs(window, 0.999),
+                window.getMaxValue() / 1e6, heapUsedMb());
+    }
+
+    /** 导出 HdrHistogram 长尾分位（微秒）。 */
     String histogramJson() {
-        synchronized (histogram) {
-            return String.format(java.util.Locale.ROOT,
-                    "{\"p50Us\":%d,\"p90Us\":%d,\"p99Us\":%d,\"p999Us\":%d,\"p9999Us\":%d,\"maxUs\":%d,\"total\":%d}",
-                    histogram.getValueAtPercentile(50), histogram.getValueAtPercentile(90),
-                    histogram.getValueAtPercentile(99), histogram.getValueAtPercentile(99.9),
-                    histogram.getValueAtPercentile(99.99), histogram.getMaxValue(),
-                    histogram.getTotalCount());
-        }
+        return histogramJson(cumulativeCopy());
+    }
+
+    private static String histogramJson(Histogram h) {
+        return String.format(java.util.Locale.ROOT,
+                "{\"p50Us\":%.3f,\"p90Us\":%.3f,\"p99Us\":%.3f,\"p999Us\":%.3f,\"p9999Us\":%.3f,\"maxUs\":%.3f,\"total\":%d}",
+                h.getValueAtPercentile(50) / 1000.0, h.getValueAtPercentile(90) / 1000.0,
+                h.getValueAtPercentile(99) / 1000.0, h.getValueAtPercentile(99.9) / 1000.0,
+                h.getValueAtPercentile(99.99) / 1000.0, h.getMaxValue() / 1000.0,
+                h.getTotalCount());
     }
 
     long ops() {
-        return ops.get();
+        return ops.sum();
     }
 
     long errors() {
-        return errors.get();
+        return errors.sum();
     }
 
     double elapsedSec() {
@@ -103,42 +142,33 @@ final class Metrics {
 
     double qps() {
         double sec = elapsedSec();
-        return sec > 0 ? ops.get() / sec : 0;
+        return sec > 0 ? ops.sum() / sec : 0;
     }
 
     double errorRate() {
-        long o = ops.get();
-        return o > 0 ? (double) errors.get() / o : 0;
+        long o = ops.sum();
+        return o > 0 ? (double) errors.sum() / o : 0;
     }
 
-    /** 取出并重置当前秒窗口，返回该窗口的延迟分位与计数。 */
-    WindowSnapshot drainWindow() {
-        Window old = window;
-        window = new Window();
-        long[] sorted = Arrays.copyOf(old.samples, (int) Math.min(old.count.get(), MAX_WINDOW_SAMPLES));
-        Arrays.sort(sorted);
-        return new WindowSnapshot(old.count.get(), percentileOf(sorted, 0.99), percentileOf(sorted, 0.999),
-                maxOf(sorted), heapUsedMb());
-    }
-
-    /** 累计分位（基于水塘采样）。 */
+    /** 累计分位（毫秒），基于全程 HdrHistogram。 */
     double percentile(double p) {
-        return percentileOf(cumulativeSorted(), p);
+        return percentileMs(cumulativeCopy(), p);
     }
 
     double meanMs() {
-        long o = ops.get();
-        return o > 0 ? totalLatencyNs.get() / (double) o / 1e6 : 0;
+        long o = ops.sum();
+        return o > 0 ? totalLatencyNs.sum() / (double) o / 1e6 : 0;
     }
 
     double maxMs() {
-        return maxOf(cumulativeSorted());
+        return cumulativeCopy().getMaxValue() / 1e6;
     }
 
-    private long[] cumulativeSorted() {
-        long[] sorted = Arrays.copyOf(samples, (int) Math.min(sampleCount.get(), MAX_SAMPLES));
-        Arrays.sort(sorted);
-        return sorted;
+    private static double percentileMs(Histogram h, double p) {
+        if (h.getTotalCount() == 0) {
+            return 0;
+        }
+        return h.getValueAtPercentile(p * 100.0) / 1e6;
     }
 
     long gcCount() {
@@ -218,27 +248,21 @@ final class Metrics {
     }
 
     Snapshot snapshot() {
-        long[] sorted = cumulativeSorted();
+        drainAllIntervals();
+        Histogram h = cumulativeCopy();
+        long opCount = ops.sum();
+        long errCount = errors.sum();
+        double sec = elapsedSec();
         return new Snapshot(
-                ops(), errors(), qps(), errorRate(),
-                percentileOf(sorted, 0.50), percentileOf(sorted, 0.90),
-                percentileOf(sorted, 0.99), percentileOf(sorted, 0.999),
-                meanMs(), maxOf(sorted),
+                opCount, errCount, sec > 0 ? opCount / sec : 0,
+                opCount > 0 ? (double) errCount / opCount : 0,
+                percentileMs(h, 0.50), percentileMs(h, 0.90),
+                percentileMs(h, 0.99), percentileMs(h, 0.999),
+                opCount > 0 ? totalLatencyNs.sum() / (double) opCount / 1e6 : 0,
+                h.getMaxValue() / 1e6,
                 gcCount(), gcTimeMs(), heapUsedMb(), metaspaceUsedMb(),
-                threadCount(), cordisThreads(), fdCount(), elapsedSec(),
-                histogramJson(), directMemoryUsedMb());
-    }
-
-    private static double percentileOf(long[] sorted, double p) {
-        if (sorted.length == 0) {
-            return 0;
-        }
-        int idx = (int) Math.ceil(p * sorted.length) - 1;
-        return sorted[Math.max(0, Math.min(sorted.length - 1, idx))] / 1e6; // ms
-    }
-
-    private static double maxOf(long[] sorted) {
-        return sorted.length == 0 ? 0 : sorted[sorted.length - 1] / 1e6;
+                threadCount(), cordisThreads(), fdCount(), sec,
+                histogramJson(h), directMemoryUsedMb());
     }
 
     private static long[] gcTotals() {
@@ -251,12 +275,7 @@ final class Metrics {
         return new long[]{count, time};
     }
 
-    private static final class Window {
-        final long[] samples = new long[MAX_WINDOW_SAMPLES];
-        final AtomicInteger count = new AtomicInteger();
-    }
-
-    record WindowSnapshot(long ops, double p99Ms, double p999Ms, double maxMs, long heapUsedMb) {
+    record WindowSnapshot(long ops, double elapsedSec, double p99Ms, double p999Ms, double maxMs, long heapUsedMb) {
     }
 
     record Snapshot(
@@ -291,18 +310,26 @@ final class Metrics {
         }
     }
 
-    /** 秒级窗口序列，用于 L3 抖动曲线。 */
+    /** 秒级窗口序列，用于 L3 抖动曲线；序号由追加顺序保证连续。 */
     static final class SecondSeries {
         private final List<String> rows = new ArrayList<>();
 
-        void add(long second, Metrics.WindowSnapshot w, long cumulativeErrors) {
-            rows.add(String.format(java.util.Locale.ROOT,
-                    "{\"sec\":%d,\"windowOps\":%d,\"windowQps\":%.1f,\"errors\":%d,\"p99Ms\":%.4f,\"p999Ms\":%.4f,\"maxMs\":%.4f,\"heapUsedMb\":%d}",
-                    second, w.ops(), (double) w.ops(), cumulativeErrors,
-                    w.p99Ms(), w.p999Ms(), w.maxMs(), w.heapUsedMb()));
+        synchronized void add(long second, Metrics.WindowSnapshot w, long cumulativeErrors) {
+            rows.add(row(second, w, cumulativeErrors));
         }
 
-        String toJson() {
+        synchronized void addNext(Metrics.WindowSnapshot w, long cumulativeErrors) {
+            rows.add(row(rows.size(), w, cumulativeErrors));
+        }
+
+        private static String row(long second, Metrics.WindowSnapshot w, long cumulativeErrors) {
+            return String.format(java.util.Locale.ROOT,
+                    "{\"sec\":%d,\"windowOps\":%d,\"windowQps\":%.1f,\"errors\":%d,\"p99Ms\":%.4f,\"p999Ms\":%.4f,\"maxMs\":%.4f,\"heapUsedMb\":%d}",
+                    second, w.ops(), w.ops() / Math.max(0.001, w.elapsedSec()), cumulativeErrors,
+                    w.p99Ms(), w.p999Ms(), w.maxMs(), w.heapUsedMb());
+        }
+
+        synchronized String toJson() {
             return "[" + String.join(",", rows) + "]";
         }
     }

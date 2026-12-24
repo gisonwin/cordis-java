@@ -2,8 +2,8 @@ package com.cordis.bench;
 
 import com.cordis.Context;
 import com.cordis.PluginResolver;
-import com.cordis.config.CordisConfigLoader;
 import com.cordis.config.ConfigReloader;
+import com.cordis.config.CordisConfigLoader;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -13,23 +13,35 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * L4：长稳与高频插拔疲劳测试。
  *
- * <p>反复执行插件卸载/重载与 ConfigReloader 代际切换，核查资源回收是否回到基线：
+ * <p>反复执行插件卸载/重载、ConfigReloader 代际切换，以及坏配置失败回退与恢复，
+ * 核查资源回收是否回到基线，并验证异常路径不破坏旧代可用性：
  * <ul>
  *   <li>{@code Context.children()} / {@code EffectStack.size()}；</li>
  *   <li>根 Context 的 {@code serviceListeners} / {@code serviceLocators}（反射读取，仅诊断）；</li>
- *   <li>{@code cordis-*} 存活线程、FD、堆与 Metaspace；</li>
+ *   <li>{@code cordis-*} 存活线程、FD、GC 后存活堆与 Metaspace；</li>
  *   <li>夹具 {@code ACTIVE_SERVICES} 计数归零。</li>
  * </ul>
- * 由于本内核插件由 classpath 加载、不新建 ClassLoader，Metaspace 仅作辅助观察，
- * 真正的泄漏判据是 Context/Effect/Listener/线程/FD 计数。</p>
+ * 资源回收和失败回退的问题收集到 {@link #violations()}，由入口写入报告并返回非零退出码。</p>
  */
 final class L4Fatigue {
 
+    private static final String BAD_YAML = "plugins:\n"
+            + "  broken:\n"
+            + "    className: com.cordis.bench.NoSuchPlugin\n"
+            + "    provides: [broken]\n";
+
+    private static final List<String> VIOLATIONS = new CopyOnWriteArrayList<>();
+
     private L4Fatigue() {
+    }
+
+    static List<String> violations() {
+        return List.copyOf(VIOLATIONS);
     }
 
     static List<L1Baseline.Report> run(BenchOptions opt) {
@@ -38,7 +50,9 @@ final class L4Fatigue {
         try {
             reports.add(resolverCycles(opt));
             reports.add(reloaderCycles(opt));
+            reports.add(failureFallbackCycles(opt));
         } catch (Exception e) {
+            VIOLATIONS.add("L4 执行失败: " + e);
             throw new IllegalStateException("L4 fatigue failed", e);
         }
         return reports;
@@ -76,7 +90,7 @@ final class L4Fatigue {
             }
             double elapsed = (System.nanoTime() - start) / 1e9;
             ResourceBaseline after = ResourceBaseline.capture(root);
-            ResourceBaseline.check(label, before, after, opt.cycles);
+            ResourceBaseline.check(label, before, after);
             Metrics.Snapshot snap = metrics.snapshot();
             System.out.printf(java.util.Locale.ROOT,
                     "  %-44s cycles=%d elapsed=%.2fs avg=%.3fms%n",
@@ -114,7 +128,7 @@ final class L4Fatigue {
                         Metrics.metaspaceUsedMbStatic()));
             }
             ResourceBaseline after = ResourceBaseline.capture(root);
-            ResourceBaseline.check(label, before, after, opt.cycles);
+            ResourceBaseline.check(label, before, after);
             Metrics.Snapshot snap = metrics.snapshot();
             System.out.printf(java.util.Locale.ROOT,
                     "  %-44s generations=%d avg=%.3fms%n",
@@ -126,12 +140,66 @@ final class L4Fatigue {
         }
     }
 
-    /** 资源基线快照与回收断言。 */
+    /** 坏配置失败回退与恢复：重载失败时旧代必须继续可用，修复配置后必须能切到新代。 */
+    private static L1Baseline.Report failureFallbackCycles(BenchOptions opt) throws Exception {
+        String label = "L4 ConfigReloader failure fallback x" + opt.cycles;
+        Path dir = Files.createTempDirectory("cordis-bench-fallback-");
+        Path yml = dir.resolve("cordis.yml");
+        Files.writeString(yml, Fixtures.simpleYaml("v0", 64), StandardCharsets.UTF_8);
+        try (Context root = new Context();
+             ConfigReloader reloader = new ConfigReloader(root, yml, 50_000L)) {
+            Metrics metrics = new Metrics();
+            reloader.start();
+            ResourceBaseline before = ResourceBaseline.capture(root);
+            List<String> cycleRows = new ArrayList<>();
+            for (int i = 0; i < opt.cycles; i++) {
+                long t0 = System.nanoTime();
+                long genBefore = reloader.generation();
+                Files.writeString(yml, BAD_YAML, StandardCharsets.UTF_8);
+                boolean badAccepted = reloader.reloadNow();
+                Context afterBad = reloader.currentScope();
+                boolean fallbackOk = !badAccepted && reloader.lastError() != null
+                        && reloader.generation() == genBefore
+                        && afterBad != null && afterBad.resolve("bench.chain.0") != null;
+                Files.writeString(yml, Fixtures.simpleYaml("fb-" + (i + 1), 64), StandardCharsets.UTF_8);
+                boolean recovered = reloader.reloadNow();
+                Context afterGood = reloader.currentScope();
+                boolean recoveryOk = recovered && reloader.lastError() == null
+                        && reloader.generation() == genBefore + 1
+                        && afterGood != null && afterGood.resolve("bench.chain.0") != null;
+                boolean ok = fallbackOk && recoveryOk;
+                long ns = System.nanoTime() - t0;
+                metrics.record(ns, ok);
+                if (!ok) {
+                    VIOLATIONS.add(label + " cycle=" + i + " fallbackOk=" + fallbackOk
+                            + " recoveryOk=" + recoveryOk);
+                }
+                cycleRows.add(String.format(java.util.Locale.ROOT,
+                        "{\"cycle\":%d,\"durationMs\":%.4f,\"ok\":%s,\"children\":%d,\"effects\":%d,\"listeners\":%d}",
+                        i, ns / 1e6, ok, root.children().size(), root.effects().size(),
+                        ResourceBaseline.collectionSize(root, "serviceListeners")));
+            }
+            ResourceBaseline after = ResourceBaseline.capture(root);
+            ResourceBaseline.check(label, before, after);
+            Metrics.Snapshot snap = metrics.snapshot();
+            System.out.printf(java.util.Locale.ROOT,
+                    "  %-44s cycles=%d generation=%d avg=%.3fms errors=%d%n",
+                    label, opt.cycles, reloader.generation(), snap.meanMs(), snap.errors());
+            return new L1Baseline.Report(label, snap, "{\"cycles\":[" + String.join(",", cycleRows) + "]}");
+        } finally {
+            Files.deleteIfExists(yml);
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    /** 资源基线快照与回收检查。 */
     private record ResourceBaseline(
             int children, int effects, int listeners, int locators,
-            int cordisThreads, int fdCount, long metaspaceMb, long activeServices) {
+            int cordisThreads, int fdCount, long metaspaceMb, long heapMb, long activeServices) {
 
         static ResourceBaseline capture(Context root) throws Exception {
+            System.gc();
+            Thread.sleep(20);
             return new ResourceBaseline(
                     root.children().size(),
                     root.effects().size(),
@@ -140,6 +208,7 @@ final class L4Fatigue {
                     Metrics.countCordisThreads(),
                     Metrics.fdCountStatic(),
                     Metrics.metaspaceUsedMbStatic(),
+                    Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory() >> 20,
                     Fixtures.ACTIVE_SERVICES.get());
         }
 
@@ -149,17 +218,7 @@ final class L4Fatigue {
             return ((Collection<?>) f.get(root)).size();
         }
 
-        private static int countCordisThreads() {
-            int n = 0;
-            for (Thread t : Thread.getAllStackTraces().keySet()) {
-                if (t.getName().startsWith("cordis-")) {
-                    n++;
-                }
-            }
-            return n;
-        }
-
-        static void check(String label, ResourceBaseline before, ResourceBaseline after, int cycles) {
+        static void check(String label, ResourceBaseline before, ResourceBaseline after) {
             List<String> leaks = new ArrayList<>();
             if (after.children > before.children) {
                 leaks.add("children " + before.children + "->" + after.children);
@@ -186,10 +245,15 @@ final class L4Fatigue {
             if (metaDelta > 64) {
                 leaks.add("metaspace +" + metaDelta + "MB");
             }
+            long heapDelta = after.heapMb - before.heapMb;
+            if (heapDelta > 32) {
+                leaks.add("heapAfterGc +" + heapDelta + "MB");
+            }
             if (!leaks.isEmpty()) {
                 System.err.println("  [LEAK?] " + label + ": " + String.join(", ", leaks));
+                VIOLATIONS.add(label + ": " + String.join(", ", leaks));
             } else {
-                System.out.println("  [OK] " + label + " 资源回收干净 (children/effects/listeners/threads/fd 均回到基线)");
+                System.out.println("  [OK] " + label + " 资源回收干净 (children/effects/listeners/threads/fd/heap 均回到基线)");
             }
         }
     }

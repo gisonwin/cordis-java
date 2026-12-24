@@ -61,7 +61,7 @@ final class L1Baseline {
 
             // 5) LocalTransport + StubFactory 动态代理 + 反射调用
             reports.add(capture("L1 local stub echo(64B)", threads, warmupSec, measureSec,
-                    () -> stub.echo(payload)));
+                    () -> Fixtures.blackhole(stub.echo(payload))));
 
             // 6) 事件分发 serial（1 handler）
             root.onReduce("reduce", p -> p);

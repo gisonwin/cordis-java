@@ -31,10 +31,13 @@ OUT="${OUT:-docs/evidence/benchmark/report.json}"
 JMH_OUT="${JMH_OUT:-docs/evidence/benchmark/jmh-l1.json}"
 PYTHON="${PYTHON:-python3}"
 BENCH_CP="$ROOT/benchmark/target/classes"
+cd "$ROOT"
+OUT_DIR="$(dirname "$OUT")"
+mkdir -p "$OUT_DIR"
 
 # 固定 JVM 参数，便于结果复现（可按机器规格覆盖 JVM_OPTS）
-JVM_OPTS="${JVM_OPTS:--Xms1g -Xmx1g -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Xlog:gc*:file=$ROOT/docs/evidence/benchmark/gc.log:time,level,tags}"
-GC_LOG="$ROOT/docs/evidence/benchmark/gc.log"
+GC_LOG="${GC_LOG:-$OUT_DIR/gc.log}"
+JVM_OPTS="${JVM_OPTS:--Xms1g -Xmx1g -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Xlog:gc*:file=$GC_LOG:time,level,tags}"
 EXTRA_ARGS=""
 
 # 环境隔离：taskset 绑核（可选，如 CPU_CORES=0-3）
@@ -100,12 +103,10 @@ if [[ "$LAYER" == "jmh" ]]; then
 fi
 
 echo "== 4/5 分层压测 (layer=$LAYER threads=$THREADS warmup=${WARMUP}s measure=${MEASURE}s repeats=$REPEATS cycles=$CYCLES) =="
-cd "$ROOT"
 ARGS="--layer $LAYER --threads $THREADS --warmup $WARMUP --measure $MEASURE --cycles $CYCLES --repeats $REPEATS --out $OUT --jmh-out $JMH_OUT $EXTRA_ARGS"
 if [[ "${ENDURANCE:-0}" == "1" ]]; then
   ARGS="$ARGS --endurance"
 fi
-mkdir -p "$(dirname "$GC_LOG")"
 rm -f "$GC_LOG"
 
 # 后台启动压测 JVM，使系统级采集针对真实 JVM PID
@@ -117,7 +118,7 @@ MON_PID=""
 if [[ "${COLLECT_SYSTEM:-0}" == "1" ]] && command -v pidstat >/dev/null 2>&1; then
   EST_SEC=$(( (WARMUP + MEASURE) * 15 + 60 ))
   ASPROF_DURATION="${ASPROF_DURATION:-$EST_SEC}" \
-    "$ROOT/scripts/collect-system-metrics.sh" "$BENCH_PID" "$ROOT/docs/evidence/benchmark/system" >/tmp/cordis-bench-sys.log 2>&1 &
+    "$ROOT/scripts/collect-system-metrics.sh" "$BENCH_PID" "$OUT_DIR/system" >/tmp/cordis-bench-sys.log 2>&1 &
   MON_PID=$!
 fi
 
@@ -136,7 +137,7 @@ fi
 # GC 日志解析
 if [[ -f "$GC_LOG" ]] && "$PYTHON" -c "import json" >/dev/null 2>&1; then
   echo "== GC 停顿汇总 =="
-  "$PYTHON" "$ROOT/scripts/parse-gc-log.py" "$GC_LOG" "$ROOT/docs/evidence/benchmark/gc-summary.json"
+  "$PYTHON" "$ROOT/scripts/parse-gc-log.py" "$GC_LOG" "$OUT_DIR/gc-summary.json"
 fi
 
 # 图表
@@ -147,10 +148,23 @@ else
   echo "  跳过：未找到 matplotlib（可 pip install matplotlib 或设置 PYTHON）"
 fi
 
-# 回归门禁（可选，与基线对比）
+# 根据报告数据生成 REPORT.md
+if [[ -f "$OUT" ]]; then
+  echo "== 生成 REPORT.md =="
+  "$PYTHON" "$ROOT/scripts/render-report.py" "$OUT_DIR"
+fi
+
+# 回归门禁（可选，与基线对比；可选 THRESHOLDS / BASELINE_JMH_REPORT）
 if [[ -n "${BASELINE_REPORT:-}" ]]; then
   echo "== 性能回归门禁 =="
-  "$PYTHON" "$ROOT/scripts/compare-benchmark.py" "$BASELINE_REPORT" "$OUT"
+  GATE_ARGS=("$BASELINE_REPORT" "$OUT")
+  if [[ -n "${THRESHOLDS:-}" ]]; then
+    GATE_ARGS+=("$THRESHOLDS")
+  fi
+  if [[ -n "${BASELINE_JMH_REPORT:-}" ]]; then
+    GATE_ARGS+=(--jmh-baseline "$BASELINE_JMH_REPORT" --jmh-current "$JMH_OUT")
+  fi
+  "$PYTHON" "$ROOT/scripts/compare-benchmark.py" "${GATE_ARGS[@]}"
 fi
 
 echo "== 完成，报告：$OUT =="
