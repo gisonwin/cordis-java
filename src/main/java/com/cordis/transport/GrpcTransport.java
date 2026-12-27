@@ -130,7 +130,6 @@ public final class GrpcTransport implements StreamingTransport, AutoCloseable {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public <R> R invoke(String fqn, String methodName, Object[] args, Class<R> returnType) {
         checkOpen();
         Object registered = stubs.get(fqn);

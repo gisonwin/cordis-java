@@ -22,7 +22,6 @@ public final class LocalTransport implements Transport {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public <R> R invoke(String fqn, String methodName, Object[] args, Class<R> returnType) {
         Object service = root.resolveOptional(fqn)
                 .orElseThrow(() -> new CordisException("Service not registered: " + fqn));
