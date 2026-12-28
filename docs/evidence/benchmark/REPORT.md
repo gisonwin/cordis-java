@@ -157,5 +157,5 @@ Harness 侧仅包含 in-process `GrpcTransport` unary 场景（不参与门禁�
 
 - 单机单 JVM 同进程压测（REMOTE 为回环），结果适合做分层对比和回归，不能代表生产环境的绝对吞吐。
 - REMOTE 只在一台机器上通过 TCP 回环跑一次，样本量小，受进程调度顺序影响，只作参考，不参与失败判定。
-- 延迟是闭环压测下的近似值，不是固定速率开环；跨机网络、ClassLoader 级卸载、与同类框架的对比还需要单独测。
+- 延迟是闭环压测下的近似值，不是固定速率开环；跨机网络、与同类框架的对比还需要单独测；ClassLoader 级卸载已由 L4 `PluginHotReloader classloader` 场景及内核单测覆盖。
 - REPORT.md 里的数字都来自本次 `report.json`、`jmh-l1.json`、`gc-summary.json`；CI 门禁见 `.github/workflows/benchmark.yml`。

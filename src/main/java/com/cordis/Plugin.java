@@ -27,4 +27,19 @@ public interface Plugin {
 
     /** 插件主体：在自己的子 Context 中注册服务、事件、effect */
     void apply(Context ctx);
+
+    /**
+     * 可选配置校验器：null 表示不校验；实现 {@link ConfigSchema} 的插件默认以其自身作为校验器。
+     */
+    default ConfigSchema configSchema() {
+        return this instanceof ConfigSchema schema ? schema : null;
+    }
+
+    /**
+     * 可选：该插件为指定服务声明的拦截元数据（参与 {@link Context#resolveIntercept(String)}
+     * 的合并，优先级高于祖先 {@link Context#intercept(String, Object)} 元数据）。
+     */
+    default Object injectMetadata(String serviceName) {
+        return null;
+    }
 }

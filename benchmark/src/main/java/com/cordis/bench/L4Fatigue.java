@@ -4,16 +4,21 @@ import com.cordis.Context;
 import com.cordis.PluginResolver;
 import com.cordis.config.ConfigReloader;
 import com.cordis.config.CordisConfigLoader;
+import com.cordis.hot.PluginHotReloader;
 
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 
 /**
  * L4：长稳与高频插拔疲劳测试。
@@ -58,6 +63,7 @@ final class L4Fatigue {
             reports.add(resolverCycles(opt));
             reports.add(reloaderCycles(opt));
             reports.add(failureFallbackCycles(opt));
+            reports.add(hotReloaderClassLoaderCycles(opt));
         } catch (Exception e) {
             VIOLATIONS.add("L4 执行失败: " + e);
             throw new IllegalStateException("L4 fatigue failed", e);
@@ -196,6 +202,129 @@ final class L4Fatigue {
         } finally {
             Files.deleteIfExists(yml);
             Files.deleteIfExists(dir);
+        }
+    }
+
+    /** 插件代码热重载疲劳：每轮用新类加载器替换并验证旧加载器关闭、Context 复用与资源回收。 */
+    private static L1Baseline.Report hotReloaderClassLoaderCycles(BenchOptions opt) throws Exception {
+        String label = "L4 PluginHotReloader classloader x" + opt.cycles;
+        Path dir = Files.createTempDirectory("cordis-bench-hotloader-");
+        Path srcDir = dir.resolve("src");
+        Path classesDir = Files.createDirectories(dir.resolve("classes"));
+        Path sourceFile = srcDir.resolve("benchhot/HotPlugin.java");
+        Files.createDirectories(sourceFile.getParent());
+        Files.writeString(sourceFile, """
+                package benchhot;
+                import com.cordis.Context;
+                import com.cordis.Plugin;
+                import java.util.List;
+                public class HotPlugin implements Plugin {
+                    public String name() { return "hot"; }
+                    public List<String> provides() { return List.of("bench.hot"); }
+                    public void apply(Context ctx) {
+                        ctx.provide("bench.hot", this);
+                        ctx.effect("hot-close", () -> {});
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        if (compiler == null) {
+            VIOLATIONS.add(label + ": JDK compiler unavailable");
+            throw new IllegalStateException("hot reloader benchmark requires a JDK compiler");
+        }
+        String classpath = Path.of(Context.class.getProtectionDomain().getCodeSource()
+                .getLocation().toURI()).toString();
+        ByteArrayOutputStreamHolder errors = new ByteArrayOutputStreamHolder();
+        int exit = compiler.run(null, errors.out, errors.out,
+                "-proc:none", "-nowarn", "-classpath", classpath,
+                "-d", classesDir.toString(), sourceFile.toString());
+        if (exit != 0) {
+            String message = errors.text();
+            VIOLATIONS.add(label + ": plugin compile failed: " + message);
+            throw new IllegalStateException("hot plugin compile failed: " + message);
+        }
+        Context root = new Context();
+        PluginResolver resolver = new PluginResolver(root);
+        try (PluginHotReloader reloader = new PluginHotReloader(root, resolver, 50_000L)) {
+            Metrics metrics = new Metrics();
+            reloader.add("hot", "benchhot.HotPlugin", classesDir);
+            reloader.start();
+            if (!resolver.isActivated("hot") || root.resolve("bench.hot") == null) {
+                VIOLATIONS.add(label + ": initial hot plugin activation failed");
+            }
+            Context pluginCtx = resolver.contextOf("hot");
+            ResourceBaseline before = ResourceBaseline.capture(root);
+            List<String> cycleRows = new ArrayList<>();
+            for (int i = 0; i < opt.cycles; i++) {
+                long t0 = System.nanoTime();
+                // 写入 marker 改变 classpath 内容指纹，触发新类加载器替换
+                Files.writeString(classesDir.resolve("tick.txt"), "tick-" + i,
+                        StandardCharsets.UTF_8);
+                boolean ok = reloader.reloadNow("hot");
+                long ns = System.nanoTime() - t0;
+                boolean contextOk = resolver.contextOf("hot") == pluginCtx;
+                boolean loaderOk = reloader.openLoaderCount() == 1;
+                boolean serviceOk = resolver.isActivated("hot") && root.resolve("bench.hot") != null;
+                if (!ok || !contextOk || !loaderOk || !serviceOk) {
+                    VIOLATIONS.add(label + " cycle=" + i + " ok=" + ok + " context=" + contextOk
+                            + " openLoaders=" + reloader.openLoaderCount()
+                            + " activated=" + resolver.isActivated("hot")
+                            + " err=" + reloader.lastError());
+                }
+                metrics.record(ns, ok && contextOk && loaderOk && serviceOk);
+                cycleRows.add(String.format(java.util.Locale.ROOT,
+                        "{\"cycle\":%d,\"durationMs\":%.4f,\"ok\":%s,\"openLoaders\":%d,\"children\":%d,\"effects\":%d,\"cordisThreads\":%d}",
+                        i, ns / 1e6, ok && contextOk && loaderOk && serviceOk,
+                        reloader.openLoaderCount(), root.children().size(), root.effects().size(),
+                        Metrics.countCordisThreads()));
+            }
+            reloader.close();
+            if (reloader.openLoaderCount() != 0) {
+                VIOLATIONS.add(label + ": open loaders after close=" + reloader.openLoaderCount());
+            }
+            if (!root.children().isEmpty()) {
+                VIOLATIONS.add(label + ": root children after close=" + root.children().size());
+            }
+            ResourceBaseline after = ResourceBaseline.capture(root);
+            ResourceBaseline.check(label, before, after);
+            Metrics.Snapshot snap = metrics.snapshot();
+            System.out.printf(java.util.Locale.ROOT,
+                    "  %-44s cycles=%d avg=%.3fms errors=%d openLoaders=%d%n",
+                    label, opt.cycles, snap.meanMs(), snap.errors(), reloader.openLoaderCount());
+            return new L1Baseline.Report(label, snap,
+                    "{\"cycles\":[" + String.join(",", cycleRows) + "]}");
+        } finally {
+            try {
+                resolver.close();
+            } finally {
+                root.dispose();
+                deleteTree(dir);
+            }
+        }
+    }
+
+    private static final class ByteArrayOutputStreamHolder {
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+
+        String text() {
+            return out.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (Exception ignored) {
+                    // 临时目录清理失败不影响基准结果
+                }
+            }
+        } catch (Exception ignored) {
+            // 临时目录清理失败不影响基准结果
         }
     }
 

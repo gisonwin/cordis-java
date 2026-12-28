@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 日期 | 2026-12-19（最近更新 2026-12-24） |
+| 日期 | 2026-12-19（最近更新 2026-12-28） |
 | 内核版本 | `com.cordis:cordis-java:0.3.0`（JDK 21，Maven 3.9+） |
 | 验证入口 | `./scripts/verify-examples.sh` |
 | 状态 | 内部演练与两次外部通道试用（EXT-01、EXT-02）通过；测试稳定性问题已修复；未进行真实人类外部开发者试用 |
@@ -13,7 +13,7 @@
 
 | 环节 | 测试数 | 结果 |
 |---|---|---|
-| 内核 `mvn clean install` | 152 | 通过，0 失败/错误/跳过 |
+| 内核 `mvn clean install` | 224 | 通过，0 失败/错误/跳过 |
 | `examples` 集成测试 | 3 | 通过 |
 | `examples/plugin-template` 测试 | 1 | 通过 |
 | 示例应用 `exec:java` 输出断言 | 10 项 | 全部匹配 |
@@ -70,8 +70,8 @@
 - 并发用例的线程池和 gRPC 用例的 server/channel 在断言失败时可能清理不彻底，已补 `finally`。
 - `CordisConfigLoader` 增加 `disallowPackages`，与 `allowPackages` 对称，用于测试还原白名单（`com.cordis` 不可移除）。
 
-默认顺序和按方法名排序当时均为 139/139（当前内核 152 个用例），`DispatchPoolTest` 连跑 10 次通过，`./scripts/verify-examples.sh` 退出码 0。
+默认顺序和按方法名排序当时均为 139/139（当前内核 224 个用例），`DispatchPoolTest` 连跑 10 次通过，`./scripts/verify-examples.sh` 退出码 0。
 
 ## 6. 总结
 
-内部演练与两次外部通道试用（EXT-01、EXT-02）通过；公开 API 边界检查未发现缺口；测试稳定性问题已修复（当前内核 152 个用例）。真实人类外部开发者试用尚未进行。
+内部演练与两次外部通道试用（EXT-01、EXT-02）通过；公开 API 边界检查未发现缺口；测试稳定性问题已修复（当前内核 224 个用例）。真实人类外部开发者试用尚未进行。

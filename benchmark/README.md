@@ -112,8 +112,7 @@ PYTHON=/tmp/bench-venv/bin/python ./scripts/run-benchmark.sh
 
 ## 泄漏判据说明
 
-`CordisConfigLoader` 从 classpath 反射实例化插件，不创建新 ClassLoader，因此
-Metaspace 仅作辅助观察（增长 >64MB 才报警）；泄漏判据：
+`CordisConfigLoader` 从 classpath 反射实例化插件，不创建新 ClassLoader，Metaspace 仅作辅助观察（增长 >64MB 才报警）；L4 另含 `PluginHotReloader classloader` 场景：每轮用新 `PluginClassLoader` 替换插件并检查 `openLoaders` 始终 ≤1、关闭后归零与类加载器可回收，用于覆盖 ClassLoader 级卸载。泄漏判据：
 
 - `Context.children()` 回到基线；
 - 根 `EffectStack.size()` 回到基线；

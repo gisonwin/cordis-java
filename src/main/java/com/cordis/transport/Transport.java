@@ -20,6 +20,15 @@ public interface Transport {
      */
     <R> R invoke(String fqn, String methodName, Object[] args, Class<R> returnType);
 
+    /**
+     * 带单次调用超时的调用；timeoutMs &lt;= 0 时使用 transport 默认策略。
+     * 默认实现忽略 timeoutMs 直接调用 {@link #invoke(String, String, Object[], Class)}。
+     */
+    default <R> R invoke(String fqn, String methodName, Object[] args, Class<R> returnType,
+                         long timeoutMs) {
+        return invoke(fqn, methodName, args, returnType);
+    }
+
     /** transport 名称 */
     String name();
 }

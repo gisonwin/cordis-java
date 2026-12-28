@@ -19,11 +19,25 @@ public final class EffectStack {
     private final Deque<Effect> stack = new ArrayDeque<>();
     private final ReentrantLock lock = new ReentrantLock();
 
-    /** 压入一个 effect */
+    /** 压入一个同步 effect */
     public Effect push(String owner, String description, AutoCloseable undo) {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(undo, "undo");
         Effect effect = new Effect(owner, description, undo);
+        lock.lock();
+        try {
+            stack.push(effect);
+        } finally {
+            lock.unlock();
+        }
+        return effect;
+    }
+
+    /** 压入一个异步 effect（dispose 时等待 closeAsync 完成） */
+    public Effect pushAsync(String owner, String description, AsyncEffect undo) {
+        Objects.requireNonNull(owner, "owner");
+        Objects.requireNonNull(undo, "undo");
+        Effect effect = Effect.async(owner, description, undo);
         lock.lock();
         try {
             stack.push(effect);

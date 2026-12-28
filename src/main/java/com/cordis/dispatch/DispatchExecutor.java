@@ -1,5 +1,6 @@
 package com.cordis.dispatch;
 
+import com.cordis.CancelToken;
 import com.cordis.exception.CordisException;
 import com.cordis.util.Failures;
 
@@ -9,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -135,6 +137,75 @@ public final class DispatchExecutor implements AutoCloseable {
         }
         Failures.rethrow(failure);
         return results;
+    }
+
+    /**
+     * 在池中执行单个任务，支持超时与取消令牌。
+     *
+     * <p>timeout &lt;= 0 表示不限制超时；取消令牌触发时取消任务并快速失败；
+     * 自身 worker 线程内调用降级为内联执行（无法强制超时，但会检查取消）。</p>
+     */
+    public <T> T invoke(Callable<T> task, long timeoutMs, CancelToken cancelToken) {
+        checkOpen();
+        Objects.requireNonNull(task, "task");
+        if (cancelToken != null && cancelToken.isCancelled()) {
+            throw new CordisException("Dispatch cancelled");
+        }
+        if (isWorkerThread()) {
+            try {
+                T result = task.call();
+                if (cancelToken != null && cancelToken.isCancelled()) {
+                    throw new CordisException("Dispatch cancelled");
+                }
+                return result;
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Error e) {
+                throw e;
+            } catch (Exception e) {
+                throw new CordisException("Dispatch task failed", e);
+            }
+        }
+        FutureTask<T> future = new FutureTask<>(task);
+        try {
+            pool.execute(future);
+        } catch (RejectedExecutionException e) {
+            String state = pool.isShutdown() ? "closed" : "saturated";
+            throw new CordisException("DispatchExecutor is " + state, e);
+        }
+        Runnable unregister = cancelToken == null
+                ? () -> {
+                }
+                : cancelToken.onCancel(() -> future.cancel(true));
+        try {
+            if (timeoutMs > 0) {
+                return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            }
+            return future.get();
+        } catch (CancellationException e) {
+            if (cancelToken != null && cancelToken.isCancelled()) {
+                throw new CordisException("Dispatch cancelled", e);
+            }
+            throw new CordisException("Dispatch cancelled", e);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new CordisException("Dispatch timed out after " + timeoutMs + " ms", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new CordisException("Dispatch task failed", cause);
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new CordisException("Dispatch interrupted", e);
+        } finally {
+            unregister.run();
+        }
     }
 
     /**
