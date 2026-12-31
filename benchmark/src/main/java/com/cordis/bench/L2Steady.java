@@ -15,8 +15,9 @@ import java.util.List;
  */
 final class L2Steady {
 
-    /** 本次进程内 L2 已算出的拐点并发；L3 复用可避免重复跑一轮并发阶梯。 */
-    private static volatile int lastKneeThreads = 0;
+    /** 本次进程内 L2 已算出的拐点并发；L3 复用可避免重复跑一轮并发阶梯。
+     *  同包测试可预置该值，跳过 findKneeThreads 的阶梯压测。 */
+    static volatile int lastKneeThreads = 0;
 
     private L2Steady() {
     }

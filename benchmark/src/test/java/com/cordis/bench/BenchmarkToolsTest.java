@@ -137,6 +137,7 @@ class BenchmarkToolsTest {
                     System.getProperty("java.class.path"));
             Process proc = new ProcessBuilder(
                     javaBin, "-Dendurance.hours=0.0002",
+                    "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
                     "-cp", classpath,
                     BenchmarkMain.class.getName(),
                     "--layer", "l4", "--endurance", "--cycles", "1",
