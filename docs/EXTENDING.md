@@ -20,6 +20,16 @@ mvn clean install
 </dependency>
 ```
 
+`cordis-java` 为聚合制品（core + config + hmr + grpc）。只需内核或配置能力时，可改为更细粒度的依赖：
+
+```xml
+<dependency>
+    <groupId>com.cordis</groupId>
+    <artifactId>cordis-core</artifactId>   <!-- 或 cordis-config / cordis-hmr / cordis-grpc -->
+    <version>0.3.0</version>
+</dependency>
+```
+
 可从 `examples/plugin-template/` 复制起点（含 `pom.xml`、源码与测试）。
 
 ## 2. 公开 API 边界
@@ -30,7 +40,7 @@ mvn clean install
 |---|---|---|
 | `com.cordis` | `Context`、`Plugin`、`ServicePlugin`、`PluginResolver` | 作用域、服务、事件、插件生命周期 |
 | `com.cordis.effect` | `Effect`、`EffectStack` | 可逆副作用（一般通过 `Context.effect` 间接使用） |
-| `com.cordis.config` | `CordisConfigLoader`、`CordisConfigLoader.ConfigAware`、`ConfigReloader` | YAML 加载与配置热重载 |
+| `com.cordis.config` | `CordisConfigLoader`、`ConfigLoader`、`CordisConfigLoader.ConfigAware`、`ConfigReloader` | YAML 加载与配置热重载（`ConfigLoader` 为实例级白名单加载器） |
 | `com.cordis.proto` | `ProtoService`、`ProtoServiceKey`、`StubFactory`、`StreamStub`、流式注解 | 服务契约、动态代理 stub |
 | `com.cordis.transport` | `LocalTransport`、`GrpcTransport`、`Transport`、`StreamingTransport` | 本地反射调用与真实 gRPC 传输 |
 | `com.cordis.stream` | `StreamObserver` | transport 无关的流式观察者 |
@@ -274,6 +284,16 @@ root.provide("svc", "B"); // 抛 DuplicateServiceException
 - `REJECT` 模式沿 Context 树动态继承（可在子作用域单独 `strictDuplicateProvide(false)` 覆盖回 `REPLACE`）：同 Context 重复提供抛 `DuplicateServiceException`；Resolver 激活/替换时若插件 declared `provides` 与其它活跃插件冲突，也会失败并进入 `FAILED`/回滚；
 - 子作用域提供与父作用域同名的服务属于本地遮蔽，允许（不视为重复冲突）。
 
+**运行时注册作为事实来源（可选）：**
+
+默认只有声明了 `provides()` 的服务才对其他插件可见；若希望以插件 `ctx.provide` 实际注册为准（即使漏写 `provides()` 也能被定位并驱动下游激活），在 Resolver 上开启：
+
+```java
+PluginResolver resolver = new PluginResolver(root).trackProvidedServices(true);
+```
+
+开启后，插件 `apply` 中实际注册的服务名会并入定位器与依赖可用性传播；未开启时保持「声明为准」的既有语义。
+
 ### 3.8 按服务名 realm 隔离与 intercept 元数据
 
 ```java
@@ -411,6 +431,7 @@ root.onError(error -> System.err.println("event listener failed: " + error));
 
 - `prepend`/`global` 适用于 `on` / `once` / `onTyped` / `onReduce`，dispatch 系列 reducer 收集同样遵循 `global` 与 `isolate` 规则；
 - 同步 `emit`/`emitTyped` 仍会在监听器失败时聚合抛出（保持既有行为），同时上报 `onError`；异步 emit 通过 future 异常完成并上报 `onError`；
+- 错误除上报 `onError` 监听器外，还会以 `internal/error` 事件沿父链冒泡（常量 `Context.INTERNAL_ERROR_EVENT`），供插件统一订阅错误流；
 - 异步 emit 复用 `Context.executor()`，随 Context dispose 关闭；需要取消语义时在监听器内检查 `ctx.cancelToken()`；
 - 逐监听器过滤：`new EventOptions(prepend, global, ctx -> ...)` 或 `EventOptions.DEFAULT.withFilter(ctx -> ...)`，回调参数为事件发射来源 Context；
 - 对象级事件使用 `EventEmitter`（`ctx.emitter()` 或 `new EventEmitter(ownerCtx)`）：

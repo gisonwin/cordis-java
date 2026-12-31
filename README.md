@@ -9,6 +9,9 @@ Cordis 的 Java 实现：负责生命周期管理、依赖解析与上下文传�
 | Context | `com.cordis.Context` | 作用域树、服务注册与解析、事件冒泡、副作用归属 |
 | Effect | `com.cordis.effect.EffectStack` | 可逆副作用，按 owner 隔离并以 LIFO 顺序撤销 |
 | Plugin | `com.cordis.Plugin` / `PluginResolver` | `inject` 声明依赖，`provides` 声明能力，按依赖图激活与撤销 |
+| Fork | `com.cordis.Fork` | 按对象身份管理的独立插件生命周期句柄，支持多实例、原地更新、异步应用与独立释放 |
+| ServiceKey / ServiceRef | `com.cordis.ServiceKey` / `ServiceRef` | 类型化服务键与惰性访问器，服务替换/撤销时自动通知变化 |
+| Injection | `com.cordis.Injection` | 反应式注入作用域：依赖齐备才执行回调，依赖变化时自动撤销旧 effect 并重跑 |
 
 - **时间维**：对环境的修改都注册为可撤销的 effect，`dispose` 时逆序回收。
 - **空间维**：Context 树支持父服务继承，`isolate` 可阻断向上查找与事件冒泡，`group` 按标签分组选择子作用域。
@@ -62,6 +65,9 @@ new PluginResolver(root)
 | `effect(desc, undo)` / `effectAsync(desc, undo)` | 注册同步/异步可逆副作用，回收时按 LIFO 等待完成 |
 | `task(work)` / `taskAsync(work)` / `executor()` / `cancelToken()` | 作用域任务执行与跟踪；dispose/reset 时触发取消、等待活跃任务并有界取消超时任务 |
 | `onError(listener)` / `offError(listener)` | Context 级错误监听通道（事件监听器/异步分发失败） |
+| `access(ServiceKey)` / `access(name)` | 创建类型化服务访问器 `ServiceRef`，惰性解析并在实例变化时回调 `onChange` |
+| `inject(deps, callback)` | 反应式注入子作用域：依赖全部可用时执行回调，任一依赖变化时先按 LIFO 撤销旧作用域再重跑 |
+| `fork(plugin)` / `forkAsync(plugin)` | 以独立 `Fork` 句柄加载插件，同一插件可多实例；支持 `Fork.update` / `Fork.dispose` / `disposeAsync` |
 | `plugin(plugin)` / `unload(name)` | 加载或卸载插件 |
 | `replacePlugin(plugin)` / `replacePlugin(name, plugin)` | 原地替换通过 `plugin(...)` 直接加载的插件，复用其子 Context 身份 |
 | `children()` | 当前存活的子作用域快照；`dispose()` 后为空 |
@@ -84,6 +90,7 @@ new PluginResolver(root)
 - `onLifecycle(listener)` / `offLifecycle(listener)`：注册生命周期与统一错误通道监听器（registered / stateChanged / replaced / updated / restarted / unloaded / error）；
 - `pending()` / `isActivated(name)` / `isRegistered(name)` / `pluginOf(name)` / `contextOf(name)`：查询插件状态；
 - `onAvailable` / `onUnavailable`：依赖出现时激活 pending 插件，依赖消失时级联撤销；
+- `trackProvidedServices(boolean)`：开启后插件 `ctx.provide` 实际注册的服务（即使未在 `provides()` 声明）也进入定位器与依赖可用性传播，以运行时注册为服务可见性的事实来源；
 - `unload(name)`：显式卸载插件，作为终态不再自动复活；
 - `close()`：注销 Resolver 在根 Context 上安装的监听器与服务定位器。
 
@@ -102,6 +109,7 @@ plugins:
 ```
 
 - `CordisConfigLoader.load(root, path)` 从 YAML 加载插件，只有 `com.cordis` 及通过 `allowPackages(...)` 显式放行的包可被实例化；
+- 新代码推荐实例级 `com.cordis.config.ConfigLoader`：每个实例维护独立白名单（`new ConfigLoader().allowPackages(...).load(root, path)`），避免进程级全局可变状态；`CordisConfigLoader` 静态方法保留为进程级默认实例以兼容旧代码；
 - 插件可实现 `ConfigSchema`（或在 `Plugin.configSchema()` 返回校验器）在激活前校验并规范化 `options`；失败抛 `ConfigValidationException` 且不触碰运行状态；
 - `ConfigurablePlugin`（YAML 加载的插件默认包装实现）支持 `resolver.updateConfig(name, options)` 单插件在线配置更新，经校验后优先通过 `Reconfigurable.onConfigUpdate` 原地生效，返回 false 则回退 `replaceOrRollback` 重启；校验失败不改动状态，应用失败回滚旧实现；
 - `ConfigReloader` 轮询配置文件内容的 SHA-256 指纹，变化时在独立的新代 Context 中重建插件，成功后再切换并回收旧代；加载失败时保留旧代配置并回调 `onError`；
@@ -124,6 +132,32 @@ hot.start();
 ```
 
 `PluginHotReloader` 监听插件 classpath 内容指纹，变化时用新的 `PluginClassLoader` 重新加载类，再经 `PluginResolver.replaceOrRollback(...)` 原地替换；加载或应用失败时恢复旧版本继续运行并回调 `onError`；关闭或 root dispose 时卸载插件并关闭类加载器（`openLoaderCount()`/`PluginClassLoader.isClosed()` 可诊断，关闭后的类加载器可被 GC 回收）。`add` 可在 `start()` 前或后调用（启动后立即加载）；重载 `add(name, className, options, classpath)` 会经 `ConfigSchema` 校验并注入 `ConfigAware`；`addFiltered(...)` 支持按文件过滤指纹，避免共享 classes 目录中无关文件变化触发全部重载。共享内核与契约类由父加载器提供，不支持修改类结构后的原地字节码重定义。
+
+### 类型化访问、反应式注入与 Fork
+
+```java
+ServiceKey<String> db = ServiceKey.of("database", String.class);
+root.provide(db, "MySQL-Connection");
+
+ServiceRef<String> ref = root.access(db);
+ref.get();                          // 当前实例，不可用时抛 ServiceNotFoundException
+ref.onChange(r -> use(r.get()));    // 替换/撤销/重新提供时触发
+
+Injection injection = root.inject(List.of("database"), ctx -> {
+    String conn = ctx.resolve("database");
+    ctx.effect("session", () -> close(conn)); // 依赖变化时自动撤销并重跑
+});
+
+Fork a = root.fork(plugin);         // 独立实例，可同插件多次 fork
+Fork b = root.forkAsync(plugin).get(); // applyAsync 完成后可用
+b.update(newImpl);                  // 保持 Context 身份，失败自动恢复旧实现
+a.dispose();
+```
+
+- `ServiceRef` 每次 `get()` 都基于当前作用域重新解析，不持有过期实例；访问器自动挂到创建它的 Context 生命周期；
+- `Injection` 在依赖全部可用前保持 pending，依赖缺失时撤销当前作用域，`dispose()` 后停止重跑；
+- `Fork` 以唯一 owner 隔离 effect，不依赖插件名唯一性，多个实例互不干扰；父作用域释放时级联回收；
+- 插件可覆盖 `Plugin.applyAsync(Context)` 返回 `CompletionStage<Void>`；`forkAsync` 等待完成，失败时自动回收子作用域并异常完成。
 
 ### 服务访问契约与严格重复策略
 
@@ -179,14 +213,36 @@ shaded.resolveIntercept("database"); // 合并祖先 intercept 链 + 当前插�
 - 连接池：`plaintextPool(...)` / `securePool(...)` 或多 channel 构造 + `registerStubFactory` / `registerAsyncStubFactory` 轮询与按 channel 缓存 stub；
 - 拦截器与鉴权：`withInterceptor(ClientInterceptor...)`、`withBearerToken(token)` / `withAuthToken(supplier)` 自动附加 `Authorization: Bearer ...`。
 
+## 模块结构
+
+仓库为多模块工程，按职责拆分（`cordis-java` 为聚合制品，向下兼容旧依赖）：
+
+| 模块 | 制品 | 内容 |
+|---|---|---|
+| `cordis-core` | `com.cordis:cordis-core` | 内核：Context / EffectStack / PluginResolver / Fork / ServiceKey / ServiceRef / Injection / 事件与 dispatch |
+| `cordis-config` | `com.cordis:cordis-config` | YAML 配置加载与热重载：ConfigLoader / CordisConfigLoader / ConfigReloader / IncrementalConfigReloader |
+| `cordis-hmr` | `com.cordis:cordis-hmr` | 插件代码热重载：PluginClassLoader / PluginHotReloader |
+| `cordis-grpc` | `com.cordis:cordis-grpc` | 服务契约与 gRPC：ProtoService / StubFactory / GrpcTransport / streaming |
+| `cordis-java` | `com.cordis:cordis-java` | 聚合依赖（core + config + hmr + grpc），无自身源码 |
+
+依赖方向：`cordis-core` ← `cordis-config` ← `cordis-hmr`；`cordis-core` ← `cordis-grpc`。内核不依赖 gRPC/protobuf/YAML/热重载。
+
 ## 构建与测试
 
 需要 JDK 21 和 Maven 3.9+，也可使用 Maven Wrapper（`./mvnw`）：
 
 ```bash
-mvn test
-mvn clean package
+mvn test          # 全模块测试
+mvn clean install # 全模块构建并安装制品
 ```
+
+仅构建/测试单个模块（如内核）：
+
+```bash
+mvn -pl cordis-core -am test
+```
+
+外部扩展可按需依赖更细粒度的制品（只需内核则依赖 `cordis-core`，需要配置则 `cordis-config` 等）；继续使用 `com.cordis:cordis-java` 也可获得全部能力。
 
 分层 Benchmark（L1 零插件基线 / L2 静态稳态 / L3 热插拔冲击 / L4 插拔疲劳与失败回退）：
 

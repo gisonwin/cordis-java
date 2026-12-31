@@ -4,7 +4,8 @@
 |---|---|
 | 版本 | 0.3.0 |
 | JDK | OpenJDK 21 |
-| 依赖 | protobuf-java / protobuf-java-util 4.37.1、grpc-netty-shaded / grpc-protobuf / grpc-stub 1.86.0、snakeyaml 2.7、javax.annotation-api 1.3.2、JUnit 5.14.5（test） |
+| 模块 | cordis-core / cordis-config / cordis-hmr / cordis-grpc / cordis-java（聚合） |
+| 依赖 | core 无外部运行时依赖；grpc 依赖 protobuf-java 4.37.1、grpc-* 1.86.0；config 依赖 snakeyaml 2.7；JUnit 5.14.5（test） |
 | 原则 | 轻量插件内核：只负责生命周期管理、依赖解析与上下文传播 |
 
 ## 1. 设计模型
@@ -16,22 +17,20 @@ Cordis 的设计围绕两个维度展开：
 | 时间维 | 插件对环境的所有修改都应可完整撤回 | `EffectStack` 保存可逆副作用，按 owner 隔离并以 LIFO 顺序撤销 |
 | 空间维 | 组件依赖随运行时变化动态响应，作用域可隔离 | `Context` 树提供父服务继承与 `isolate` / `group` 边界；`PluginResolver` 订阅服务变化并驱动激活与撤销 |
 
-## 2. 分层
+## 2. 分层与模块
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ 运行时：GrpcTransport / DispatchExecutor / ConfigReloader      │
-│        PluginHotReloader                                       │
+│ cordis-hmr  ：PluginClassLoader / PluginHotReloader            │
+│ cordis-grpc ：GrpcTransport / ProtoService / StubFactory       │
+│ cordis-config：CordisConfigLoader / ConfigLoader / Reloader    │
 ├──────────────────────────────────────────────────────────────┤
-│ 生态：CordisConfigLoader / ServicePlugin / isolate / group     │
-├──────────────────────────────────────────────────────────────┤
-│ 契约：ProtoService / StubFactory / Transport / 类型化事件        │
-├──────────────────────────────────────────────────────────────┤
-│ 内核：Context / EffectStack / PluginResolver                  │
+│ cordis-core ：Context / EffectStack / PluginResolver / Fork    │
+│              ServiceKey / ServiceRef / Injection / Event*      │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-依赖方向自上而下，内核不依赖上层模块。
+依赖方向自上而下：`cordis-core` ← `cordis-config` ← `cordis-hmr`；`cordis-core` ← `cordis-grpc`。内核不依赖 gRPC/protobuf/YAML/热重载。`cordis-java` 为聚合制品，向下兼容旧依赖。
 
 ## 3. 核心模块
 
@@ -48,6 +47,7 @@ Cordis 的设计围绕两个维度展开：
 | 生命周期 | `derive / isolate / group / intersect / plugin / replacePlugin / unload / dispose` | 直接加载的插件支持原地替换（复用子 Context），`dispose` 级联回收整棵子树 |
 
 - 服务表使用 `ConcurrentHashMap`，写入在 Context 锁内完成，解析路径无锁读取；
+- 统一解析入口：`resolve/resolveOptional` 均经 `resolveRaw` 单一查找路径，顺序固定为「标签 realm 注册表 → 沿父链的本地服务 → 该作用域安装的 ServiceLocator（后装优先）→ 遇 `isolate` 边界停止」。realm、定位器、`InjectPolicy`（访问控制）与 `intercept` 元数据（配置元信息）是分层关注点而非相互竞争的解析机制；
 - 插件作用域通过 `InjectPolicy` 绑定 `Plugin.inject()` 集合：`resolve/resolveOptional` 未声明且非自身/派生链本地服务时抛 `ServiceAccessException`；root 与普通 `derive/isolate/group` 作用域不受限；替换/回滚/配置更新会切换策略；
 - 按服务名 realm：`isolate(serviceName, realmLabel)` 创建子 Context 并在继承的 `realmOverrides` 中覆盖该服务标签；标签 realm 绑定存入根 Context 共享 `realmRegistry`（serviceName → realmKey → binding），同 label 跨作用域可见、与默认父子层级解析互不干扰；匿名 label 每次生成唯一 token；标签绑定同样作为 effect 随 provider 回收/withdraw 清理；同 realm 重复 provide 抛 `DuplicateServiceException`；
 - 拦截元数据：`intercept(serviceName, metadata)` 返回子 Context 继承不可变 `interceptConfig` 链；`resolveIntercept` 自根到近日合并 Map（非 Map 取最近值）并叠加当前绑定插件的 `injectMetadata(serviceName)`（最高优先级）；派生/隔离/插件 Context 继承父级链；
@@ -72,6 +72,7 @@ Cordis 的设计围绕两个维度展开：
 | 启动顺序 | Kahn 拓扑排序 |
 | 待激活状态 | 依赖未满足的插件保留为 pending |
 | 响应式更新 | `onAvailable` 激活 pending 插件；`onUnavailable` 复核依赖可解析性后级联撤销；`unload` 为终态 |
+| 服务事实来源 | `trackProvidedServices(boolean)`：开启后以插件 `ctx.provide` 实际注册名为准（未声明 `provides()` 也进入定位器与可用性传播），消除声明/注册双源不一致；默认关闭保持既有语义 |
 | 失败处理 | 单插件失败不阻断其余插件，聚合抛出；`rollback()` 撤销全部已激活插件 |
 | 组件热替换 | `replace(name, plugin)` 在原插件 Context 上原地重启被替换插件，下游依赖者按层序原地重启；无关插件不重建；新依赖不满足回落 pending；apply/ready 失败回滚副作用并释放作用域，插件保持注册可重试；`replaceOrRollback` 在失败时自动恢复旧实现与下游并保留 Context |
 | 配置更新 | `updateConfig(name, options)`：校验/规范化 → `VALIDATING` 阶段 → `UPDATING` 阶段调用 `ConfigurablePlugin.reconfigure`（`Reconfigurable` 原地生效不重启），否则回退 `withConfig` + `replaceOrRollback`；失败回滚旧实现并上报错误 |
@@ -117,7 +118,7 @@ plugins:
 
 加载流程：`Yaml.load` → 白名单校验 → 反射实例化 → `ConfiguredPlugin` 覆盖 name/inject/provides 并注入 options → `PluginResolver.resolve()`。
 
-- 默认只允许 `com.cordis` 包下的类，业务插件须通过 `CordisConfigLoader.allowPackages(...)` 放行；
+- 默认只允许 `com.cordis` 包下的类，业务插件须通过 `CordisConfigLoader.allowPackages(...)` 放行；新代码推荐实例级 `ConfigLoader`（`new ConfigLoader().allowPackages(...)`，独立白名单，避免进程级全局可变状态），`CordisConfigLoader` 静态方法保留为进程级默认实例；
 - 仅使用 public 无参构造器；
 - 可选的配置校验接口 `ConfigSchema`（`Plugin.configSchema()` 默认在插件实现 `ConfigSchema` 时取自身）在 `configure`/激活前校验并规范化 `options`，校验失败抛 `ConfigValidationException`；options 以深拷贝隔离传入 `configure` 与 `config()` 快照；
 - 由 YAML 加载的插件统一包装为 `ConfigurablePlugin`，支持 `resolver.updateConfig(name, options)` 在线更新；
@@ -136,7 +137,7 @@ plugins:
 
 ### 3.8 gRPC 运行时与 streaming
 
-- `protobuf-maven-plugin` 从 `src/main/proto/cordis/demo.proto` 生成 `DemoProto` 消息类与 `DeviceServiceGrpc` 服务类；
+- `protobuf-maven-plugin` 从 `cordis-grpc/src/main/proto/cordis/demo.proto` 生成 `DemoProto` 消息类与 `DeviceServiceGrpc` 服务类；
 - `GrpcTransport` 支持 unary 与 streaming，默认 TLS 与 30s deadline，明文需显式使用 `GrpcTransport.plaintext(...)`；
 - 单调用 deadline：`Transport.invoke(..., timeoutMs)` 默认方法由 `GrpcTransport` 覆盖，覆盖 transport 级 deadline；
 - 重试：`withRetry(maxAttempts, backoffMs)` 对 `UNAVAILABLE`/`DEADLINE_EXCEEDED`/`RESOURCE_EXHAUSTED` 退避重试（流式不重试）；
@@ -213,6 +214,29 @@ plugins:
 - `emit/emitTyped/emitAsync/emitAsyncTyped`（异步并发、逐个上报 owner 错误通道）、`bail/bailAsync`（首个非 null 短路；bailAsync 在 owner executor 上异步执行）；
 - 监听器失败仍隔离并聚合抛出/异常完成；`EventOptions.filter` 以显式 source Context 为入参过滤。
 
+### 3.15 类型化访问、反应式注入与 Fork（理念对齐）
+
+| 能力 | 类/API | 语义 |
+|---|---|---|
+| 类型化服务键 | `ServiceKey<T>` + `Context.provide/resolve/resolveOptional/withdraw(ServiceKey)` | 服务名与期望类型绑定，解析时校验类型 |
+| 服务访问器 | `Context.access(...)` → `ServiceRef<T>` | 惰性解析、本地版本号、`onChange` 通知；作为所属 Context 的 effect 自动注销 |
+| 反应式注入 | `Context.inject(deps, callback)` → `Injection` | 依赖齐备前 pending；依赖可用性/实例身份变化时先撤销旧子作用域（LIFO effect 全部回收），再以新依赖快照重跑回调；`dispose()` 停止重跑并清理 |
+| Fork 句柄 | `Context.fork(plugin)` / `forkAsync(plugin)` → `Fork` | 以唯一 owner（`fork#N`）持有子作用域与 effect，同一插件可多实例；`update` 复用 Context 身份并失败恢复旧实现；`dispose/disposeAsync` 独立释放；父作用域释放级联回收 |
+| 异步插件主体 | `Plugin.applyAsync(Context)` | 默认委托 `apply`；可覆盖为异步启动，由 `forkAsync`/`Fork.updateAsync` 驱动 |
+
+- 注入作用域通过 `InjectPolicy.withAdditional` 继承父访问策略并放行自身依赖；
+- 注入变化检测基于依赖解析结果的对象身份快照，同实例重复 provide 不触发重跑；
+- `Fork` 与 `PluginResolver` 按名管理的直接插件路径并存，后者行为保持兼容。
+
+### 3.16 核心原语与扩展能力
+
+| 分类 | 内容 |
+|---|---|
+| 核心原语（对齐 Cordis 理念） | `Context`（作用域树 + 事件 + effect）、`EffectStack`、`Plugin` / `PluginResolver`（依赖图 + 响应式激活）、`Fork`、`ServiceKey`/`ServiceRef`、`Injection`、`Plugin.applyAsync` |
+| 扩展能力（非 Cordis 原生，按需选用） | 按服务名 realm 隔离、严格重复 provide 策略（`DuplicateServicePolicy.REJECT`）、`group`/`intersect` 标签、九态生命周期观测、`CancelToken`/作用域任务、`DispatchExecutor` 分发超时、对象级 `EventEmitter`、gRPC 契约与传输、YAML 配置与热重载、插件代码热重载 |
+
+扩展能力不改变核心原语的语义；未使用的扩展不引入运行时开销。后续可据使用情况将部分扩展进一步移出内核或降级为可选模块。
+
 ## 4. 并发模型
 
 | 组件 | 保护机制 |
@@ -251,19 +275,21 @@ onUnavailable → 级联撤销依赖插件 → dispose 子树 → LIFO 撤销 ef
 - ServiceListener 随 Context 回收，显式关闭由 Resolver `close()` 负责；
 - gRPC 已提供连接池（静态 channel 轮询）、重试、熔断、拦截器、Bearer 鉴权与单调用 deadline；但不提供动态服务发现/负载均衡策略配置；流式调用不启用重试/熔断；
 - 服务解析结果在并发撤销与服务重建时可能随时失效，调用方应按短生命周期使用；
-- 未声明 `provides` 的插件私有服务不会暴露给 Resolver 定位器；
-- 无 JS Proxy 属性访问（`ctx.foo`），服务访问通过显式 `resolve/resolveOptional` + 插件 Context 的 `inject` 校验实现；持有 root 引用的受信任代码仍可绕过限制；
+- 未声明 `provides` 的插件私有服务不会暴露给 Resolver 定位器（开启 `trackProvidedServices(true)` 后可绕过，此时以运行时注册为准）；
+- `trackProvidedServices(true)` 只扩展「定位器可见性 + 可用性传播」，替换/重启的下游依赖层序计算（`affectedDependents`）仍基于声明 `provides`，注入未声明服务的依赖者不会随替换自动重启；
+- Java 无 JS Proxy 语法糖（`ctx.foo`），服务访问以显式 `resolve/resolveOptional`、类型化 `ServiceKey` + `ServiceRef` 访问器与反应式 `inject` 子作用域实现；intercept 元数据仍需显式 `resolveIntercept`，未做使用点自动追踪；持有 root 引用的受信任代码仍可绕过 inject 限制；
 - 对象级 `EventEmitter` 已独立于 Context 全局事件总线实现，但监听需显式传入/默认绑定 Context（无 JS Proxy 自动 use-site 追踪）；按服务名 realm 与 intercept 元数据已支持，但未实现 JS Proxy 对 `ctx.intercept` 调用点的自动追踪；
 - 生命周期为同步模型：过渡态仅在同步调用期间/同线程回调中可观察，无异步 update Promise 链；`Reconfigurable` 原地更新钩子需自保证事务性，否则应返回 false 走 `replaceOrRollback` 重启；生命周期监听器回调在 Resolver 锁内执行，不应执行阻塞操作。
 
 ## 7. 构建与测试
 
 ```bash
-mvn test
-mvn clean package
+mvn test          # 全模块测试
+mvn clean install # 全模块构建并安装制品
+mvn -pl cordis-core -am test  # 仅内核
 ```
 
-测试共 224 个用例，按模块分布：
+测试共 238 个用例，按模块分布（cordis-core 144 / cordis-config 44 / cordis-hmr 6 / cordis-grpc 44）：
 
 | 测试类 | 覆盖范围 |
 |---|---|
@@ -275,9 +301,11 @@ mvn clean package
 | `ConfigValidationAndUpdateTest` | ConfigSchema 校验/规范化、配置隔离快照、updateConfig 原地更新与失败回滚 |
 | `PluginLifecycleEventsTest` | 四态生命周期、状态迁移事件、替换/卸载事件、统一错误通道与监听器异常隔离 |
 | `ServiceAccessContractTest` | inject 强制访问约束、自身/派生本地服务放行、替换策略切换、严格重复 provide 与跨插件 provides 冲突 |
+| `ServiceFactSourceTest` | trackProvidedServices 开关：未声明 provides 的服务默认不可见，开启后以运行时注册为事实来源并可激活下游 |
 | `FiberLifecycleUpdateTest` | 九态生命周期、原地配置更新（Reconfigurable）与回退重启、restart、awaitSettled 等待、PluginSnapshot 与 DISPOSED |
 | `EventEmitterTest` | 对象级 emitter 隔离、订阅者生命周期回收、prepend/filter、typed/once、异步 emit/bailAsync、cascade next 链与短路 |
 | `RealmAndInterceptTest` | 按服务名 realm 隔离/同 label 共享、匿名 realm、realm 绑定生命周期、严格模式跨 realm、intercept 元数据合并与插件 injectMetadata 优先 |
+| `ResolutionOrderTest` | 统一解析入口固定顺序：标签 realm 优先 → 父链本地服务 → ServiceLocator 回退 → isolate 边界 |
 | `AsyncEffectAndTaskTest` | 异步 effect 等待/LIFO、作用域 executor、任务取消与有界等待、分发超时与取消 |
 | `EventModelEnhancementTest` | prepend/global 事件监听、跨 isolate、emitAsync/emitAsyncTyped、错误通道 |
 | `ConcurrencyTest` | 并发 provide/resolve、effect、事件与解析一致性 |
@@ -288,3 +316,5 @@ mvn clean package
 | `GrpcTransportTest` / `StreamingGrpcTest` | gRPC unary 与 streaming 端到端、deadline 与传输行为 |
 | `GrpcTransportEnhancementTest` | 重试、单调用 deadline、熔断恢复、连接池与 stub 工厂、鉴权头与拦截器 |
 | `EventDispatchModesTest` / `DispatchPoolTest` | 四种事件分发模式、线程池、超时与关闭行为 |
+| `CoreAlignmentTest` | 类型化服务访问器变化通知、反应式注入重跑与清理、Fork 多实例/更新回滚/异步应用、internal/error 事件冒泡 |
+| `ConfigLoaderTest` | 实例级 ConfigLoader 白名单隔离（多实例互不影响、与进程级默认加载器隔离） |
